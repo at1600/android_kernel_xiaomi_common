@@ -16,4 +16,5 @@ obj-y                                   += dcvs_arbi/
 obj-y                                   += migt/
 
 # obj-y                                  += perfmgr/
-
+obj-y                                  += mist/
+obj-y                                  += include/
