@@ -11,7 +11,7 @@ unsigned long __read_mostly soc_flags;
 unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 cpumask_t asym_cap_sibling_cpus;
 //MIUI_ADD: Task_Attribute_Sched
-unsigned long __read_mostly miui_power_enhance;
+unsigned int __read_mostly miui_power_enhance;
 //END Task_Attribute_Sched
 cpumask_t pipeline_sync_cpus;
 cpumask_t storage_boost_cpus;
@@ -20,12 +20,10 @@ int soc_sched_lib_name_capacity;
 #define PIPELINE_BUSY_THRESH_8MS_WINDOW 7
 #define PIPELINE_BUSY_THRESH_12MS_WINDOW 11
 #define PIPELINE_BUSY_THRESH_16MS_WINDOW 15
-unsigned int gold_cluster_id, prime_cluster_id;
 unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 unsigned int demand_scaling_factor;
 unsigned int min_demand_for_activity_cnt;
-
 void walt_config(void)
 {
 	int i, j, cpu;
@@ -41,19 +39,21 @@ void walt_config(void)
 	sysctl_sched_util_busy_hyst_enable_cpus = 255;
 	sysctl_sched_coloc_busy_hyst_max_ms = 5000;
 	sched_ravg_window = DEFAULT_SCHED_RAVG_WINDOW;
+// MIUI DEL: Performance_BoostFramework
+//	sysctl_input_boost_ms = 40;
+// END Performance_BoostFramework
 //MIUI_ADD: Task_Attribute_Sched
-        miui_power_enhance = 1;
+        miui_power_enhance = 0;
 //END Task_Attribute_Sched
-	sysctl_input_boost_ms = 30;
-	sysctl_sched_min_task_util_for_boost = 65;
-	sysctl_sched_min_task_util_for_uclamp = 65;
-	sysctl_sched_min_task_util_for_colocation = 45;
+	sysctl_sched_min_task_util_for_boost = 51;
+	sysctl_sched_min_task_util_for_uclamp = 51;
+	sysctl_sched_min_task_util_for_colocation = 35;
 	sysctl_sched_many_wakeup_threshold = WALT_MANY_WAKEUP_DEFAULT;
 	sysctl_walt_rtg_cfs_boost_prio = 99; /* disabled by default */
 	sysctl_sched_sync_hint_enable = 1;
 	sysctl_panic_on_walt_bug = walt_debug_initial_values();
 	sysctl_sched_skip_sp_newly_idle_lb = 1;
-	sysctl_sched_hyst_min_coloc_ns = 120000000;
+	sysctl_sched_hyst_min_coloc_ns = 80000000;
 	sysctl_sched_idle_enough = SCHED_IDLE_ENOUGH_DEFAULT;
 	sysctl_sched_cluster_util_thres_pct = SCHED_CLUSTER_UTIL_THRES_PCT_DEFAULT;
 	sysctl_em_inflate_pct = 100;
@@ -71,25 +71,27 @@ void walt_config(void)
 	for_each_possible_cpu(cpu) {
 		for (i = 0; i < LEGACY_SMART_FREQ; i++) {
 			if (i)
-				smart_freq_legacy_reason_hyst_ms[i][cpu] = 6;
+				smart_freq_legacy_reason_hyst_ms[i][cpu] = 4;
 			else
 				smart_freq_legacy_reason_hyst_ms[i][cpu] = 0;
 		}
 	}
 
 	for (i = 0; i < MAX_MARGIN_LEVELS; i++) {
-		sysctl_sched_capacity_margin_up_pct[i] = 88;
-		sysctl_sched_capacity_margin_dn_pct[i] = 78;
-		sysctl_sched_early_up[i] = 1160;
-		sysctl_sched_early_down[i] = 1320;
+		sysctl_sched_capacity_margin_up_pct[i] = 95; /* ~5% margin */
+		sysctl_sched_capacity_margin_dn_pct[i] = 85; /* ~15% margin */
+		sysctl_sched_early_up[i] = 1077;
+		sysctl_sched_early_down[i] = 1204;
 	}
 
 	for (i = 0; i < WALT_NR_CPUS; i++) {
-		sysctl_sched_coloc_busy_hyst_cpu[i] = 60000000;
-		sysctl_sched_coloc_busy_hyst_cpu_busy_pct[i] = 15;
-		sysctl_sched_util_busy_hyst_cpu[i] = 8000000;
-		sysctl_sched_util_busy_hyst_cpu_util[i] = 20;
-		sysctl_input_boost_freq[i] = 0;
+		sysctl_sched_coloc_busy_hyst_cpu[i] = 39000000;
+		sysctl_sched_coloc_busy_hyst_cpu_busy_pct[i] = 10;
+		sysctl_sched_util_busy_hyst_cpu[i] = 5000000;
+		sysctl_sched_util_busy_hyst_cpu_util[i] = 15;
+// MIUI DEL: Performance_BoostFramework
+//		sysctl_input_boost_freq[i] = 0;
+// END Performance_BoostFramework
 	}
 
 	for (i = 0; i < MAX_CLUSTERS; i++) {
@@ -122,8 +124,6 @@ void walt_config(void)
 	soc_feat_set(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
 	pipeline_swap_util_th = 0;
-	prime_cluster_id = num_sched_clusters - 1;
-	gold_cluster_id = num_sched_clusters > 2 ? 1 : 0;
 
 	/* Initialize smart freq configurations */
 	smart_freq_init(name);
@@ -132,57 +132,48 @@ void walt_config(void)
 		return;
 
 	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
-			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")) {
+			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
+			|| !strcmp(name, "ALORP")
+			|| !strcmp(name, "WHALE") || !strcmp(name, "WHALEP")
+			|| !strcmp(name, "CANOEPSG") || !strcmp(name, "CANOEP")) {
 		sysctl_sched_suppress_region2		= 1;
-		
-		soc_feat_set(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
-		soc_feat_set(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
 		soc_feat_unset(SOC_ENABLE_UCLAMP_BOOSTED_BIT);
 		soc_feat_unset(SOC_ENABLE_PER_TASK_BOOST_ON_MID_BIT);
-		soc_feat_unset(SOC_ENABLE_FT_BOOST_TO_ALL);
-
-		if (!strcmp(name, "CANOE")) {
-			trailblazer_floor_freq[0] = 900000;
-			trailblazer_floor_freq[1] = 1400000;
-			demand_scaling_factor = 54;
-		} else {
-			trailblazer_floor_freq[0] = 2000000;
-		}
-		
+		trailblazer_floor_freq[0] = 2500000;
 		sysctl_walt_features |= WALT_FEAT_TRAILBLAZER_BIT;
 		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
 		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
 		soc_feat_unset(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT);
-		
-		oscillate_period_ns = 18000000;
-
+		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
+		oscillate_period_ns = 8000000;
 		/*G + P*/
 		cpumask_copy(&pipeline_sync_cpus, cpu_possible_mask);
-		cpumask_copy(&storage_boost_cpus, &cpu_array[0][0]);
-		
+		cpumask_copy(&storage_boost_cpus, cpu_possible_mask);
 		soc_sched_lib_name_capacity = 2;
-		soc_feat_set(SOC_ENABLE_PIPELINE_SWAPPING_BIT);
-		pipeline_swap_util_th = 70;
+		soc_feat_unset(SOC_ENABLE_PIPELINE_SWAPPING_BIT);
+		pipeline_swap_util_th = 50;
 
-		sysctl_cluster01_load_sync[0]	= 460;
-		sysctl_cluster01_load_sync[1]	= 70;
-		sysctl_cluster01_load_sync[2]	= 85;
-		sysctl_cluster10_load_sync[0]	= 650;
-		sysctl_cluster10_load_sync[1]	= 70;
+		sysctl_cluster01_load_sync[0]	= 350;
+		sysctl_cluster01_load_sync[1]	= 100;
+		sysctl_cluster01_load_sync[2]	= 100;
+		sysctl_cluster10_load_sync[0]	= 512;
+		sysctl_cluster10_load_sync[1]	= 90;
 		sysctl_cluster10_load_sync[2]	= 90;
 		load_sync_util_thres[0][1]	= sysctl_cluster01_load_sync[0];
 		load_sync_low_pct[0][1]		= sysctl_cluster01_load_sync[1];
 		load_sync_high_pct[0][1]	= sysctl_cluster01_load_sync[2];
 		load_sync_util_thres[1][0]	= sysctl_cluster10_load_sync[0];
 		load_sync_low_pct[1][0]		= sysctl_cluster10_load_sync[1];
-		load_sync_high_pct[1][0]		= sysctl_cluster10_load_sync[2];
+		load_sync_high_pct[1][0]	= sysctl_cluster10_load_sync[2];
 
-		sysctl_cluster01_load_sync_60fps[0]	= 440;
-		sysctl_cluster01_load_sync_60fps[1]	= 55;
-		sysctl_cluster01_load_sync_60fps[2]	= 80;
-		sysctl_cluster10_load_sync_60fps[0]	= 620;
-		sysctl_cluster10_load_sync_60fps[1]	= 65;
-		sysctl_cluster10_load_sync_60fps[2]	= 88;
+		sysctl_cluster01_load_sync_60fps[0]	= 400;
+		sysctl_cluster01_load_sync_60fps[1]	= 60;
+		sysctl_cluster01_load_sync_60fps[2]	= 100;
+		sysctl_cluster10_load_sync_60fps[0]	= 500;
+		sysctl_cluster10_load_sync_60fps[1]	= 70;
+		sysctl_cluster10_load_sync_60fps[2]	= 90;
 		load_sync_util_thres_60fps[0][1]	= sysctl_cluster01_load_sync_60fps[0];
 		load_sync_low_pct_60fps[0][1]		= sysctl_cluster01_load_sync_60fps[1];
 		load_sync_high_pct_60fps[0][1]		= sysctl_cluster01_load_sync_60fps[2];
@@ -190,18 +181,29 @@ void walt_config(void)
 		load_sync_low_pct_60fps[1][0]		= sysctl_cluster10_load_sync_60fps[1];
 		load_sync_high_pct_60fps[1][0]		= sysctl_cluster10_load_sync_60fps[2];
 
+		/* CPU0 needs an 9mS bias for all legacy smart freq reasons */
 		for (i = 1; i < LEGACY_SMART_FREQ; i++)
-			smart_freq_legacy_reason_hyst_ms[i][0] = 16;
+			smart_freq_legacy_reason_hyst_ms[i][0] = 9;
 		for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
 			for (i = 1; i < LEGACY_SMART_FREQ; i++)
-				smart_freq_legacy_reason_hyst_ms[i][cpu] = 10;
+				smart_freq_legacy_reason_hyst_ms[i][cpu] = 2;
 		}
 		for_each_possible_cpu(cpu) {
-			smart_freq_legacy_reason_hyst_ms[PIPELINE_60FPS_OR_LESSER_SMART_FREQ][cpu] = 5;
+			smart_freq_legacy_reason_hyst_ms[PIPELINE_60FPS_OR_LESSER_SMART_FREQ][cpu] =
+				1;
 		}
-		
-		soc_feat_set(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
-		
+		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
+		if (strcmp(name, "ALOR_INTERPOSER") && strcmp(name, "ALOR")
+				&& strcmp(name, "ALORP"))
+			demand_scaling_factor = 70;
+		/*
+		 * By default this SOC flag will be disabled. Enable this only
+		 * for Alor platforms
+		 */
+		if (!strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "ALOR")
+				|| !strcmp(name, "ALORP"))
+			soc_feat_set(SOC_ENABLE_LIMIT_PRIME_USAGE);
+
 	} else if (!strcmp(name, "PINEAPPLE")) {
 		soc_feat_set(SOC_ENABLE_SILVER_RT_SPREAD_BIT);
 		soc_feat_set(SOC_ENABLE_BOOST_TO_NEXT_CLUSTER_BIT);
@@ -278,12 +280,94 @@ void walt_config(void)
 		 */
 		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 
+	} else if (!strcmp(name, "CHORA")) {
+		soc_sched_lib_name_capacity = 4;
+		/*
+		 * Trailblazer settings
+		 */
+		trailblazer_floor_freq[0] = 1000000;
+		trailblazer_floor_freq[1] = 1000000;
+		sysctl_walt_features |= WALT_FEAT_TRAILBLAZER_BIT;
+		pipeline_swap_util_th = 100;
+		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
+
+		/*
+		 * Do not put the whole cluster at Fmin during thermal halt condition.
+		 */
+		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
+
+	} else if (!strcmp(name, "MALABAR")) {
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
+		soc_feat_unset(SOC_ENABLE_UCLAMP_BOOSTED_BIT);
+		soc_feat_unset(SOC_ENABLE_PER_TASK_BOOST_ON_MID_BIT);
+
+		// Evaluate and change the trailblazer freq as per need in future.
+		trailblazer_floor_freq[0] = 1000000;
+		sysctl_walt_features |= WALT_FEAT_TRAILBLAZER_BIT;
+		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
+		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
+		soc_feat_unset(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT);
+		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
+		cpumask_copy(&storage_boost_cpus, cpu_possible_mask);
+		soc_feat_unset(SOC_ENABLE_PIPELINE_SWAPPING_BIT);
+
+		soc_sched_lib_name_capacity = 2;
+		// Evaluate and change the swap util thres as per need in future.
+		pipeline_swap_util_th = 50;
+
+		/* CPU0 needs an 9mS bias for all legacy smart freq reasons */
+		for (i = 1; i < LEGACY_SMART_FREQ; i++)
+			smart_freq_legacy_reason_hyst_ms[i][0] = 9;
+		for_each_cpu(cpu, &cpu_array[0][num_sched_clusters - 1]) {
+			for (i = 1; i < LEGACY_SMART_FREQ; i++)
+				smart_freq_legacy_reason_hyst_ms[i][cpu] = 2;
+		}
+		for_each_possible_cpu(cpu) {
+			smart_freq_legacy_reason_hyst_ms[PIPELINE_60FPS_OR_LESSER_SMART_FREQ][cpu] =
+				1;
+		}
+		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
+
+	} else if (!strcmp(name, "VIENNA") || !strcmp(name, "VIENNAP")) {
+		/*
+		 * Do not put the whole cluster at Fmin during thermal halt condition.
+		 */
+		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
+	} else if (!strcmp(name, "X1E80100")) {
+		/*
+		 * By default this SOC flag will be disabled. Enable this only
+		 * for X1E80100 platforms
+		 */
+		trailblazer_floor_freq[0] = 2500000;
+		trailblazer_floor_freq[1] = 2500000;
+		sysctl_walt_features |= WALT_FEAT_TRAILBLAZER_BIT;
+		soc_feat_set(SOC_ENABLE_SW_CYCLE_COUNTER_BIT);
+	} else if (!strcmp(name, "SERAPH") || !strcmp(name, "PIKACHU")) {
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_TOPAPP_BIT);
+		soc_feat_unset(SOC_ENABLE_CONSERVATIVE_BOOST_FG_BIT);
+		soc_feat_unset(SOC_ENABLE_UCLAMP_BOOSTED_BIT);
+		soc_feat_unset(SOC_ENABLE_PER_TASK_BOOST_ON_MID_BIT);
+
+		sysctl_walt_features |= WALT_FEAT_SYNC_FREQ_CAP_BIT;
+		sysctl_walt_features |= WALT_FEAT_TOPAPP_BASED_HISPEED;
+		soc_feat_unset(SOC_ENABLE_COLOCATION_PLACEMENT_BOOST_BIT);
+		soc_feat_set(SOC_ENABLE_FT_BOOST_TO_ALL);
+		cpumask_copy(&storage_boost_cpus, cpu_possible_mask);
+		soc_sched_lib_name_capacity = 4;
+
+
+		soc_feat_unset(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT);
 	}
+
 }
 
 void early_walt_config(void)
 {
 	const char *name = socinfo_get_id_string();
+
+	if (!name)
+		return;
 
 	memset(soc_cluster_freq_table_size, 0, sizeof(soc_cluster_freq_table_size));
 	memset(soc_cluster_freq_table, 0, sizeof(soc_cluster_freq_table));
@@ -324,7 +408,8 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][13] = 5087;
 		soc_cluster_freq_table[1][14] = 5390;
 		soc_cluster_freq_table[1][15] = 5516;
-	} else if (!strcmp(name, "CANOE")) {
+	} else if (!strcmp(name, "CANOE") || !strcmp(name, "CANOEPSG") || !strcmp(name, "WHALE")
+			|| !strcmp(name, "WHALEP") || !strcmp(name, "CANOEP")) {
 		soc_cluster_freq_table_size[0] = 32;
 		soc_cluster_freq_table_size[1] = 32;
 
@@ -358,8 +443,8 @@ void early_walt_config(void)
 		soc_cluster_freq_table[0][27] = 2525;
 		soc_cluster_freq_table[0][28] = 2776;
 		soc_cluster_freq_table[0][29] = 2974;
-		soc_cluster_freq_table[0][30] = 2974;
-		soc_cluster_freq_table[0][31] = 3000;
+		soc_cluster_freq_table[0][30] = 3199;
+		soc_cluster_freq_table[0][31] = 3377;
 
 		soc_cluster_freq_table[1][0] = 1889;
 		soc_cluster_freq_table[1][1] = 1917;
@@ -382,17 +467,17 @@ void early_walt_config(void)
 		soc_cluster_freq_table[1][18] = 3486;
 		soc_cluster_freq_table[1][19] = 3661;
 		soc_cluster_freq_table[1][20] = 3844;
-		soc_cluster_freq_table[1][21] = 4300;
-		soc_cluster_freq_table[1][22] = 4300;
-		soc_cluster_freq_table[1][23] = 4300;
-		soc_cluster_freq_table[1][24] = 4300;
-		soc_cluster_freq_table[1][25] = 4300;
-		soc_cluster_freq_table[1][26] = 4300;
-		soc_cluster_freq_table[1][27] = 4300;
-		soc_cluster_freq_table[1][28] = 4300;
-		soc_cluster_freq_table[1][29] = 4300;
-		soc_cluster_freq_table[1][30] = 4300;
-		soc_cluster_freq_table[1][31] = 4300;
+		soc_cluster_freq_table[1][21] = 4420;
+		soc_cluster_freq_table[1][22] = 4900;
+		soc_cluster_freq_table[1][23] = 5400;
+		soc_cluster_freq_table[1][24] = 5800;
+		soc_cluster_freq_table[1][25] = 6536;
+		soc_cluster_freq_table[1][26] = 7217;
+		soc_cluster_freq_table[1][27] = 7696;
+		soc_cluster_freq_table[1][28] = 8244;
+		soc_cluster_freq_table[1][29] = 8680;
+		soc_cluster_freq_table[1][30] = 9099;
+		soc_cluster_freq_table[1][31] = 9502;
 	}
-}
 
+}

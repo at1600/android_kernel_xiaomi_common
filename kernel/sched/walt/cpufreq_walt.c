@@ -17,10 +17,30 @@
 #include "trace.h"
 #include "sysctl_walt_stats.h"
 
+#if IS_ENABLED(CONFIG_MIPLAT_GAME) 
+#include <linux/os-cpu/plat_common.h>
+#endif
+
 DEFINE_PER_CPU(struct waltgov_callback *, waltgov_cb_data);
+//MIUI ADD: Performance_BoostFramework
 EXPORT_PER_CPU_SYMBOL_GPL(waltgov_cb_data);
+EXPORT_TRACEPOINT_SYMBOL_GPL(sched_assi_fuse_boost_state_floor_freq);
+//END Performance_BoostFramework
 DEFINE_PER_CPU(struct waltgov_cpu, waltgov_cpu);
+
+
 DEFINE_PER_CPU(struct waltgov_tunables *, cached_tunables);
+
+
+// MIUI ADD: Camera_CamSched
+#ifdef CONFIG_MI_CAM_WALT
+DEFINE_PER_CPU(struct waltgov_cam_cpu, waltgov_cam_cpu);
+EXPORT_PER_CPU_SYMBOL_GPL(waltgov_cam_cpu);
+typedef void (*cam_set_next_freq_f)(unsigned long driving_util, unsigned int driving_cpu, unsigned long driving_freq,
+		unsigned long *next_freq, struct cpufreq_policy *policy, bool *need_freq_update);
+static cam_set_next_freq_f cam_set_freq_hook = NULL;
+#endif
+// END Camera_CamSched
 
 #define DEFAULT_TARGET_LOAD (0)
 static int default_target_loads[] = {DEFAULT_TARGET_LOAD};
@@ -36,6 +56,7 @@ static bool waltgov_should_update_freq(struct waltgov_policy *wg_policy, u64 tim
 		wg_policy->need_freq_update = true;
 		return true;
 	}
+
 
 	/*
 	 * No need to recalculate next freq for min_rate_limit_us
@@ -212,6 +233,24 @@ unsigned long walt_map_util_freq(unsigned long util,
 	return (util_boost_factor * util/cap);
 }
 
+
+//MIUI ADD: Camera_CamSched
+#ifdef CONFIG_MI_CAM_WALT
+void register_cam_freq_hook(cam_set_next_freq_f f)
+{
+	if (likely(f))
+		cam_set_freq_hook = f;
+}
+EXPORT_SYMBOL_GPL(register_cam_freq_hook);
+
+void unregister_cam_freq_hook(void)
+{
+	cam_set_freq_hook = NULL;
+}
+EXPORT_SYMBOL_GPL(unregister_cam_freq_hook);
+#endif
+//END Camera_CamSched
+
 static inline unsigned int get_adaptive_level_1(struct waltgov_policy *wg_policy)
 {
 	return(max(wg_policy->tunables->adaptive_level_1,
@@ -306,6 +345,10 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 			wg_policy->policy->related_cpus, PAUSE_THERMAL);
 	bool reset_need_freq_update = false;
 	unsigned int j;
+
+#ifdef CONFIG_MI_CAM_WALT
+	unsigned long cam_freq;
+#endif
 
 	if (soc_feat(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT)) {
 		if (thermal_isolated_now) {
@@ -406,6 +449,10 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 		}
 	}
 
+//MIUI ADD: Performance_BoostFramework
+	trace_sched_assi_fuse_boost_state_floor_freq(&freq, cluster->id, wg_cpu->cpu, &wg_driv_cpu->reasons);
+// END Performance_BoostFramework
+
 	freq = get_smart_freq_limit(freq, wg_policy, wg_driv_cpu);
 
 	if (freq > freq_cap[HIGH_PERF_CAP][cluster->id]) {
@@ -417,6 +464,23 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 		freq = freq_cap[PARTIAL_HALT_CAP][cluster->id];
 		wg_driv_cpu->reasons |= CPUFREQ_REASON_PARTIAL_HALT_CAP_BIT;
 	}
+#if IS_ENABLED(CONFIG_MIPLAT_GAME)
+	glk_freq = freq;
+	plat_mi_set_next_freq(NULL, util, policy->cpuinfo.max_freq, max,
+			&glk_freq, policy, &wg_policy->need_freq_update,
+			adaptive_low_freq, adaptive_high_freq, wg_driv_cpu->reasons);
+	freq = glk_freq;
+#endif
+
+#ifdef CONFIG_MI_CAM_WALT
+	if (sysctl_sched_freq_cam_cpu02_pressure_enable) {
+		cam_freq = freq;
+		if (cam_set_freq_hook) {
+			cam_set_freq_hook(util, wg_policy->driving_cpu, freq, &cam_freq, policy, &wg_policy->need_freq_update);
+		}
+		freq = cam_freq;
+	}
+#endif
 
 	if ((wg_driv_cpu->flags & WALT_CPUFREQ_UCLAMP_BIT) &&
 		((wrq->uclamp_limit[UCLAMP_MIN] != 0) ||
@@ -495,8 +559,14 @@ out:
 #define DEFAULT_GOLD_RTG_BOOST_FREQ 768000
 #define DEFAULT_PRIME_RTG_BOOST_FREQ 0
 
+
+#ifdef CONFIG_MIGT_WALT
+int find_target_boost(unsigned long util, unsigned long *min_util, unsigned int cpu)
+#else
 static int find_target_boost(unsigned long util, struct waltgov_policy *wg_policy,
 				unsigned long *min_util)
+
+#endif
 {
 	int i, ret;
 	unsigned long flags;
@@ -533,26 +603,37 @@ static void waltgov_walt_adjust(struct waltgov_cpu *wg_cpu, unsigned long cpu_ut
 	struct waltgov_policy *wg_policy = wg_cpu->wg_policy;
 	bool is_rollover = wg_cpu->flags & WALT_CPUFREQ_ROLLOVER_BIT;
 	bool is_rtg_boost = wg_cpu->walt_load.rtgb_active;
-	bool is_hiload;
+	bool is_hiload = false;
 	bool employ_ed_boost = wg_cpu->walt_load.ed_active && sysctl_ed_boost_pct;
 	unsigned long pl = wg_cpu->walt_load.pl;
 	unsigned long nbl = scale_time_to_util(wg_cpu->walt_load.non_boosted_load);
 	unsigned long min_util = *util;
 	int target_boost;
 
+#ifdef CONFIG_MIGT_WALT
+	target_boost = 100 + find_target_boost(*util, &min_util, wg_cpu->cpu);
+#else
 	target_boost = 100 + find_target_boost(*util, wg_policy, &min_util);
+#endif
 	*util = mult_frac(*util, target_boost, 100);
 	*util = max(*util, min_util);
 
-	if (is_rtg_boost && (!cpumask_test_cpu(wg_cpu->cpu, cpu_partial_halt_mask) ||
-				!is_state1())) {
+	/* for uclamped cpu ignore adjustments */
+	if (is_uclamped_cpu(wg_cpu->cpu)) {
+		if (employ_ed_boost)
+			wg_cpu->reasons |= CPUFREQ_REASON_EARLY_DET_BIT;
+
+		return;
+	}
+
+	if (!is_uclamped_cpu(wg_cpu->cpu) && is_rtg_boost &&
+	    (!cpumask_test_cpu(wg_cpu->cpu, cpu_partial_halt_mask) || !is_state1())) {
 		wg_policy->rtg_boost_flag = true;
 		wg_cpu->rtg_boost_flag = true;
 	}
 
-	is_hiload = is_rollover && (nbl >= mult_frac(wg_policy->avg_cap,
-				   wg_policy->tunables->hispeed_load,
-				   100));
+	is_hiload = !is_uclamped_cpu(wg_cpu->cpu) && is_rollover &&
+		(nbl >= mult_frac(wg_policy->avg_cap, wg_policy->tunables->hispeed_load, 100));
 
 	if (cpumask_test_cpu(wg_cpu->cpu, cpu_partial_halt_mask) &&
 			is_state1())
@@ -575,7 +656,7 @@ static void waltgov_walt_adjust(struct waltgov_cpu *wg_cpu, unsigned long cpu_ut
 	 * sysctl_sched_conservative_pl is not set we would like to go ahead
 	 * with pl frequency to be inflated based on target load for that zone.
 	 */
-	if (wg_policy->tunables->pl) {
+	if (!is_uclamped_cpu(wg_cpu->cpu) && wg_policy->tunables->pl) {
 		if (sysctl_sched_conservative_pl) {
 			wg_policy->conservative_pl_flag = true;
 			wg_cpu->conservative_pl_flag = true;
@@ -587,7 +668,6 @@ static void waltgov_walt_adjust(struct waltgov_cpu *wg_cpu, unsigned long cpu_ut
 	if (employ_ed_boost)
 		wg_cpu->reasons |= CPUFREQ_REASON_EARLY_DET_BIT;
 
-	*util = uclamp_rq_util_with(cpu_rq(wg_cpu->cpu), *util, NULL);
 	*util = max(min_util, *util);
 }
 
@@ -611,12 +691,26 @@ static unsigned int waltgov_next_freq_shared(struct waltgov_cpu *wg_cpu, u64 tim
 			j_nl = mult_frac(j_nl, boost + 100, 100);
 		}
 
+//MIUI ADD: Performance_BoostFramework
+		trace_sched_assi_kt_load_boost(j, &j_util, &j_wg_cpu->flags, &j_wg_cpu->reasons);
+//END Performance_BoostFramework
+
+		j_util = uclamp_rq_util_with(cpu_rq(j_wg_cpu->cpu), j_util, NULL);
 		if (j_util > util) {
 			util = j_util;
 			wg_policy->driving_cpu = j;
 		}
 
 		waltgov_walt_adjust(j_wg_cpu, j_util, j_nl, &util, &max);
+//MIUI ADD: Camera_CamSched
+#ifdef CONFIG_MI_CAM_WALT
+		struct waltgov_cam_cpu *wg_cam_cpu = &per_cpu(waltgov_cam_cpu, j);
+		wg_cam_cpu->util = j_util;
+		wg_cam_cpu->cap = max;
+		wg_cam_cpu->util_thresh = j_wg_cpu->wg_policy->zone_util[0].util_thresh;
+		wg_cam_cpu->inflate_factor = j_wg_cpu->wg_policy->zone_util[0].inflate_factor;
+#endif
+//END Camera_CamSched
 	}
 
 	return get_next_freq(wg_policy, util, max, wg_cpu, time);
@@ -648,6 +742,27 @@ out:
 	raw_spin_unlock(&wg_policy->update_lock);
 }
 
+#ifdef CONFIG_MIGT_WALT
+static void soc_frameboost_update_freq(struct waltgov_callback *cb, u64 time)
+{
+	unsigned int next_f;
+	struct waltgov_cpu *wg_cpu = container_of(cb, struct waltgov_cpu, cb);
+	struct waltgov_policy *wg_policy = wg_cpu->wg_policy;
+
+	raw_spin_lock(&wg_policy->update_lock);
+	next_f = waltgov_next_freq_shared(wg_cpu, time);
+	if (!next_f)
+		goto out;
+	if (wg_policy->policy->fast_switch_enabled)
+		waltgov_fast_switch(wg_policy, time, next_f);
+	else
+		waltgov_deferred_update(wg_policy, time, next_f);
+out:
+	raw_spin_unlock(&wg_policy->update_lock);
+
+}
+#endif
+
 static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 				unsigned int flags)
 {
@@ -659,6 +774,12 @@ static void waltgov_update_freq(struct waltgov_callback *cb, u64 time,
 		waltgov_update_smart_freq(cb, time, flags);
 		return;
 	}
+#ifdef CONFIG_MIGT_WALT
+	if (flags & OEM_CPUFREQ_UPDATE_FLT_BIT) {
+		soc_frameboost_update_freq(cb, time);
+		return;
+	}
+#endif
 
 	if (!wg_policy->tunables->pl && flags & WALT_CPUFREQ_PL_BIT)
 		return;
@@ -1626,6 +1747,7 @@ static int waltgov_start(struct cpufreq_policy *policy)
 	struct waltgov_policy *wg_policy = policy->governor_data;
 	unsigned int cpu;
 
+	policy->efficiencies_available = false;
 	wg_policy->up_rate_delay_ns =
 		wg_policy->tunables->up_rate_limit_us * NSEC_PER_USEC;
 	wg_policy->down_rate_delay_ns =
