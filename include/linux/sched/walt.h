@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-2.0-only */
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #ifndef _LINUX_SCHED_WALT_H
@@ -10,6 +10,7 @@
 #include <linux/types.h>
 #include <linux/spinlock_types.h>
 #include <linux/cpumask.h>
+#include <linux/sched/task.h>
 
 enum pause_client {
 	PAUSE_CORE_CTL	= 0x01,
@@ -36,6 +37,8 @@ enum pause_client {
 #define MAX_CPUS_PER_CLUSTER 6
 #define MAX_CLUSTERS 4
 
+
+
 struct core_ctl_notif_data {
 	unsigned int nr_big;
 	unsigned int coloc_load_pct;
@@ -51,7 +54,7 @@ enum task_boost_type {
 	TASK_BOOST_END,
 };
 
-#define WALT_NR_CPUS 8
+#define WALT_NR_CPUS CONFIG_SCHED_WALT_NR_CPUS
 #define RAVG_HIST_SIZE 5
 /* wts->bucket_bitmask needs to be updated if NUM_BUSY_BUCKETS > 16 */
 #define NUM_BUSY_BUCKETS 16
@@ -67,6 +70,10 @@ struct walt_related_thread_group {
 	u64			last_update;
 	u64			downmigrate_ts;
 	u64			start_ktime_ts;
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+	cpumask_t		rtg_prefer_cpus;
+	u64			rtg_util;
+#endif
 };
 
 struct walt_task_struct {
@@ -106,6 +113,9 @@ struct walt_task_struct {
 	 *
 	 * 'prev_on_rq' tracks enqueue/dequeue of a task for error conditions
 	 * 0 = nothing, 1 = enqueued, 2 = dequeued
+	 *
+	 * 'lib_app_state' tracks if task is a lib based application
+	 * <bit 7>: result of lib evaluation, <bit 6-0>: lib name update count
 	 */
 	u32				flags;
 	u64				mark_start;
@@ -143,8 +153,8 @@ struct walt_task_struct {
 	int				prev_on_rq_cpu;
 	struct list_head		mvp_list;
 //MIUI ADD: Performance_BoostFramework
-	struct list_head		runnable_list;
-	u64				runnable_start;
+	int                             winstate;
+	void			    	*sched_assi_task_ptr;
 //END Performance_BoostFramework
 	u64				sum_exec_snapshot_for_slice;
 	u64				sum_exec_snapshot_for_total;
@@ -167,37 +177,30 @@ struct walt_task_struct {
 	u32				period_contrib_run;
 	u64				yield_ts;
 	u64				yield_total_sleep_usec;
-	s64				lst_start_ns;
-	s64                             lst_tgt_ns;
-        unsigned int                    lst_state_counter;
-        unsigned int                    pipeline_activity_cnt;
-        unsigned int                    lib_app_state;
-	s64				lst_cnt;
-	bool			lst;
-
-	s64				pipeline_cnt;
+	s64				lst_tgt_ns;
+	int				lst_state_counter;
+	bool				lst;
+	int				pipeline_activity_cnt;
 	atomic_t			event_windows;
-	unsigned int			continous_active;
-// MIUI ADD: Game_MIGT
-	int                             mmlock_wakeup;
-// END Game_MIGT
+	u8				lib_app_state;
 };
 
 #define wts_to_ts(wts) ({ \
 		void *__mptr = (void *)(wts); \
+		(u64 *)wts == &vendor_data_pad[0] ? &init_task :\
 		((struct task_struct *)(__mptr - \
-			offsetof(struct task_struct, android_vendor_data1))); })
+			sizeof(struct task_struct))); })
 
 static inline bool sched_get_wake_up_idle(struct task_struct *p)
 {
-	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
 	return wts->wake_up_idle;
 }
 
 static inline int sched_set_wake_up_idle(struct task_struct *p, bool wake_up_idle)
 {
-	struct walt_task_struct *wts = (struct walt_task_struct *) p->android_vendor_data1;
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
 	wts->wake_up_idle = wake_up_idle;
 	return 0;
@@ -205,7 +208,7 @@ static inline int sched_set_wake_up_idle(struct task_struct *p, bool wake_up_idl
 
 static inline void set_wake_up_idle(bool wake_up_idle)
 {
-	struct walt_task_struct *wts = (struct walt_task_struct *) current->android_vendor_data1;
+	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(current);
 
 	wts->wake_up_idle = wake_up_idle;
 }
@@ -324,7 +327,7 @@ static inline int walt_set_enforce_high_irq_cpus(struct cpumask *set)
 	return -EINVAL;
 }
 
-static inline void walt_unset_enforce_high_irq_cpus(struct cpumask *unset)
+static inline int walt_unset_enforce_high_irq_cpus(struct cpumask *unset)
 {
 	return -EINVAL;
 }
