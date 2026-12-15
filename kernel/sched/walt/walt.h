@@ -20,6 +20,23 @@
 #include <linux/cpuidle.h>
 #include <linux/sched/clock.h>
 #include <trace/hooks/cgroup.h>
+//MIUI ADD: Task_Attribute_Sched
+/* Helper function types for scheduler state access */
+typedef unsigned long (*task_attr_cpu_util_fn)(int cpu);
+typedef unsigned long (*task_attr_capacity_fn)(int cpu);
+typedef unsigned long (*task_attr_task_util_fn)(struct task_struct *p);
+typedef unsigned long (*task_attr_freq_capacity_fn)(int cpu);
+/* Callback function pointer - registered by task_attribute.ko at load time */
+typedef int (*miui_cluster_packing_fn)(int packing_cpu, int cluster_id,
+			int num_sched_clusters,
+			const struct cpumask *unhalted_cpus,
+			struct task_struct *p,
+			task_attr_cpu_util_fn get_cpu_util,
+			task_attr_capacity_fn get_capacity_orig_of,
+			task_attr_task_util_fn get_task_util,
+			task_attr_freq_capacity_fn get_freq_capacity);
+extern miui_cluster_packing_fn __rcu miui_cluster_packing_callback;
+//END Task_Attribute_Sched
 
 #define MSEC_TO_NSEC (1000 * 1000)
 
@@ -50,6 +67,7 @@
 
 extern bool walt_disabled;
 extern bool waltgov_disabled;
+extern bool walt_quiet_state;
 
 enum task_event {
 	PUT_PREV_TASK	= 0,
@@ -92,6 +110,7 @@ enum freq_caps {
 #define SOC_ENABLE_PIPELINE_SWAPPING_BIT		BIT(9)
 #define SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT		BIT(10)
 #define SOC_ENABLE_SINGLE_THREAD_PIPELINE_PINNING	BIT(11)
+#define SOC_ENABLE_LIMIT_PRIME_USAGE			BIT(12)
 
 extern int soc_sched_lib_name_capacity;
 
@@ -109,6 +128,7 @@ extern unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 #define WALT_IDLE_TASK_BIT		BIT(2)
 #define WALT_LRB_PIPELINE_BIT		BIT(3)
 #define WALT_GIANT_BIT			BIT(4)
+#define WALT_RT_IRQ_BAL_TASK_BIT	BIT(5)
 
 #define WALT_LOW_LATENCY_PROCFS_BIT	BIT(0)
 #define WALT_LOW_LATENCY_BINDER_BIT	BIT(1)
@@ -181,6 +201,7 @@ enum smart_freq_ipc_reason {
 };
 #define IPC_PARTICIPATION	(BIT(IPC_A) | BIT(IPC_B) | BIT(IPC_C) | BIT(IPC_D) | BIT(IPC_E))
 
+extern bool cpu_has_amu_support;
 DECLARE_PER_CPU(unsigned int, ipc_level);
 DECLARE_PER_CPU(unsigned long, ipc_cnt);
 DECLARE_PER_CPU(unsigned long, intr_cnt);
@@ -425,6 +446,15 @@ extern int register_walt_callback(void);
 extern int input_boost_init(void);
 extern int core_ctl_init(void);
 extern void rebuild_sched_domains(void);
+//MIUI ADD: Performance_BoostFramework
+extern void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpumask *lowest_mask,
+		int ret, int *best_cpu);
+extern inline bool is_use_cgroup_margin(void) {
+	return use_cgroup_margin;
+}
+//END Performance_BoostFramework
+extern bool can_fit_low_prio_task(struct task_struct *p, int cpu);
+
 extern atomic64_t walt_irq_work_lastq_ws;
 extern unsigned int __read_mostly sched_ravg_window;
 extern int min_possible_cluster_id;
@@ -472,9 +502,11 @@ extern unsigned int sysctl_sched_early_up[MAX_MARGIN_LEVELS];
 extern unsigned int sysctl_sched_early_down[MAX_MARGIN_LEVELS];
 extern unsigned int sched_boost_type; /* currently activated sched boost */
 extern enum sched_boost_policy boost_policy;
-extern unsigned int sysctl_input_boost_ms;
-extern unsigned int sysctl_input_boost_freq[WALT_NR_CPUS];
-extern unsigned int sysctl_sched_boost_on_input;
+// MIUI DEL: Performance_BoostFramework
+//extern unsigned int sysctl_input_boost_ms;
+//extern unsigned int sysctl_input_boost_freq[WALT_NR_CPUS];
+//extern unsigned int sysctl_sched_boost_on_input;
+// END Performance_BoostFramework
 extern unsigned int sysctl_sched_user_hint;
 extern unsigned int sysctl_sched_conservative_pl;
 extern unsigned int sysctl_sched_hyst_min_coloc_ns;
@@ -483,6 +515,10 @@ extern unsigned int sysctl_ed_boost_pct;
 extern unsigned int sysctl_em_inflate_pct;
 extern unsigned int sysctl_em_inflate_thres;
 extern unsigned int sysctl_sched_heavy_nr;
+
+// MIUI ADD: Performance_BoostFramework
+extern unsigned int sysctl_sched_storage_boost_disable;
+// END Performance_BoostFramework
 
 extern int cpufreq_walt_set_adaptive_freq(unsigned int cpu, unsigned int adaptive_level_1,
 					  unsigned int adaptive_low_freq,
@@ -512,9 +548,39 @@ extern unsigned int sysctl_walt_features;
 extern int sched_dynamic_tp_handler(const struct ctl_table *table, int write,
 			void __user *buffer, size_t *lenp, loff_t *ppos);
 
+// MIUI ADD: Performance_BoostFramework
+enum input_boost_node_type {
+	TYPE_TOUCH_FREQ,
+	TYPE_TOUCH_SCHED_BOOST,
+	TYPE_TOUCH_BOOST_MS,
+	TYPE_POWERKEY_FREQ,
+	TYPE_POWERKEY_SCHED_BOOST,
+	TYPE_POWERKEY_BOOST_MS,
+	TYPE_VOLKEY_FREQ,
+	TYPE_VOLKEY_SCHED_BOOST,
+	TYPE_VOLKEY_BOOST_MS,
+	TYPE_PARAM_MAX
+};
+
+extern int input_boost_fill_boost_params(const struct ctl_table *table, int write,
+		void __user *buffer, size_t *lenp, loff_t *ppos);
+// END Performance_BoostFramework
+
 extern struct list_head cluster_head;
 #define for_each_sched_cluster(cluster) \
 	list_for_each_entry_rcu(cluster, &cluster_head, list)
+
+//MIUI ADD: Camera_CamSched
+#ifdef CONFIG_MI_CAM_WALT
+extern int sysctl_sched_freq_cam_cpu02_pressure_enable;
+struct waltgov_cam_cpu {
+	unsigned long	util;
+	unsigned long	cap;
+	int	util_thresh;
+	int	inflate_factor;
+};
+#endif
+//END Camera_CamSched
 
 static inline struct walt_sched_cluster *cpu_cluster(int cpu)
 {
@@ -591,6 +657,7 @@ extern unsigned int sysctl_sched_sbt_delay_windows;
 
 extern cpumask_t cpus_for_pipeline;
 extern unsigned int pipeline_swap_util_th;
+extern bool single_cluster_pipeline;
 
 /* WALT cpufreq interface */
 #define WALT_CPUFREQ_ROLLOVER_BIT		BIT(0)
@@ -605,6 +672,10 @@ extern unsigned int pipeline_swap_util_th;
 #define WALT_CPUFREQ_SMART_FREQ_BIT		BIT(9)
 #define WALT_CPUFREQ_UCLAMP_BIT			BIT(10)
 #define WALT_CPUFREQ_PIPELINE_BUSY_BIT		BIT(11)
+//MIUI ADD: Performance_BoostFramework
+#define WALT_CPUFREQ_KT_LOAD_BOOST_BIT		BIT(20)
+//END Performance_BoostFramework
+
 /* CPUFREQ_REASON_LOAD is unused. If reasons value is 0, this indicates
  * that no extra features were enforced, and the frequency aligns with
  * the highest raw workload executing on one of the CPUs within the
@@ -632,17 +703,22 @@ extern unsigned int pipeline_swap_util_th;
 #define CPUFREQ_REASON_IPC_SMART_FREQ_BIT	BIT(18)
 #define CPUFREQ_REASON_UCLAMP_BIT		BIT(19)
 #define CPUFREQ_REASON_PIPELINE_BUSY_BIT	BIT(20)
+//MIUI ADD: Performance_BoostFramework
+#define CPUFREQ_REASON_FUSE_FLOOR_BIT		BIT(28)
+#define CPUFREQ_REASON_FUSE_BOOST_BIT		BIT(29)
+#define CPUFREQ_REASON_KT_LOAD_BOOST_BIT	BIT(30)
+//END Performance_BoostFramework
 
 //MIUI ADD: Task_Attribute_Sched
 #define MIUI_POWER_ENHANCE_TRAILBLAZER			BIT(0)
 #define MIUI_POWER_ENHANCE_IPC			BIT(1)
 #define MIUI_POWER_ENHANCE_CLUSTER_PACKING			BIT(2)
 #define MIUI_POWER_ENHANCE_CPU_BUSY_THRES		BIT(3)
-extern unsigned long __read_mostly miui_power_enhance;
+extern unsigned int __read_mostly miui_power_enhance;
 #define miui_power_enhance_feat(feat)		(miui_power_enhance & feat)
 #define miui_power_enhance_feat_set(feat)	(miui_power_enhance |= feat)
 #define miui_power_enhance_feat_unset(feat)	(miui_power_enhance &= ~feat)
-extern void miui_corectl_cpu_busy(unsigned int flag, unsigned int val);
+extern void oem_corectl_cpu_busy(unsigned int flag, unsigned int val);
 //END Task_Attribute_Sched
 
 enum sched_boost_policy {
@@ -713,14 +789,7 @@ static inline void waltgov_remove_callback(int cpu)
 	rcu_assign_pointer(per_cpu(waltgov_cb_data, cpu), NULL);
 }
 
-static inline void waltgov_run_callback(struct rq *rq, unsigned int flags)
-{
-	struct waltgov_callback *cb;
-
-	cb = rcu_dereference_sched(*per_cpu_ptr(&waltgov_cb_data, cpu_of(rq)));
-	if (cb)
-		cb->func(cb, walt_sched_clock(), flags);
-}
+extern void waltgov_run_callback(struct rq *rq, unsigned int flags);
 
 extern unsigned long cpu_util_freq_walt(int cpu, struct walt_cpu_load *walt_load,
 		unsigned int *reason);
@@ -763,6 +832,26 @@ static inline unsigned long cpu_util(int cpu)
 	u64 walt_cpu_util = wrq->walt_stats.cumulative_runnable_avg_scaled;
 
 	return min_t(unsigned long, walt_cpu_util, capacity_orig_of(cpu));
+}
+
+static inline unsigned long walt_get_cpu_util(int cpu)
+{
+	return cpu_util(cpu);
+}
+
+static inline unsigned long walt_get_capacity_orig_of(int cpu)
+{
+	return capacity_orig_of(cpu);
+}
+
+static inline unsigned long walt_get_task_util(struct task_struct *p)
+{
+	return task_util(p);
+}
+
+static inline unsigned long walt_get_freq_capacity(int cpu)
+{
+	return arch_scale_freq_capacity(cpu);
 }
 
 static inline unsigned long cpu_util_cum(int cpu)
@@ -914,6 +1003,10 @@ static inline enum sched_boost_policy task_boost_policy(struct task_struct *p)
 		if (sched_boost_type == BALANCE_BOOST &&
 			task_util(p) <= sysctl_sched_min_task_util_for_boost)
 			policy = SCHED_BOOST_NONE;
+// MIUI ADD: Performance_BoostFramework
+                if (is_storage_boost() && sysctl_sched_storage_boost_disable)
+                        policy = SCHED_BOOST_NONE;
+// END Performance_BoostFramework
 	}
 
 	return policy;
@@ -1027,6 +1120,10 @@ static inline bool is_min_capacity_cluster(struct walt_sched_cluster *cluster)
 	return cluster->id == min_possible_cluster_id;
 }
 
+static inline bool is_uclamped_cpu(int cpu)
+{
+	return uclamp_rq_get(cpu_rq(cpu), UCLAMP_MAX) < SCHED_CAPACITY_SCALE;
+}
 /*
  * This is only for tracepoints to print the avg irq load. For
  * task placment considerations, use sched_cpu_high_irqload().
@@ -1176,14 +1273,19 @@ finish:
 
 	return capacity * 1024 > uclamp_task_util(p) * margin;
 }
-
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+extern unsigned long os_cpu_get_group_prefer_util(struct task_struct *p);
+#endif
 extern int pipeline_fits_smaller_cpus(struct task_struct *p);
 static inline bool task_fits_max(struct task_struct *p, int dst_cpu)
 {
 	unsigned long task_boost = per_task_boost(p);
 	cpumask_t other_cluster;
 	int ret = -1;
-
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+	if (arch_scale_cpu_capacity(dst_cpu) < os_cpu_get_group_prefer_util(p))
+		return false;
+#endif
 	/*
 	 * If a task is affined only to cpus of cluster then it cannot be a
 	 * misfit
@@ -1210,10 +1312,13 @@ static inline bool task_fits_max(struct task_struct *p, int dst_cpu)
 	} else { /* mid cap cpu */
 		if (task_boost > TASK_BOOST_ON_MID)
 			return false;
-		if (!task_in_related_thread_group(p) && p->prio >= 124)
-			/* a non topapp low prio task fits on gold */
-			return true;
 	}
+
+	/*
+	 * A non top-app low priority task fits on medium cpus
+	 */
+	if (can_fit_low_prio_task(p, dst_cpu))
+		return true;
 
 	return task_fits_capacity(p, dst_cpu);
 }
@@ -1325,7 +1430,8 @@ static inline void walt_irq_work_queue(struct irq_work *work)
  */
 static inline bool walt_fair_task(struct task_struct *p)
 {
-	return p->prio >= MAX_RT_PRIO && !walt_is_idle_task(p);
+	return (p->prio >= MAX_RT_PRIO && !walt_is_idle_task(p)) &&
+		!(task_on_scx(p));
 }
 
 extern int sched_long_running_rt_task_ms_handler(const struct ctl_table *table, int write,
@@ -1354,10 +1460,14 @@ static inline bool walt_flag_test(struct task_struct *p, unsigned int feature)
 
 /* higher number, better priority */
 #define WALT_RTG_MVP		0
+//MIUI ADD: Performance_BoostFramework
+#define WALT_FUSE_MVP		0
+//END Performance_BoostFramework
 #define WALT_BINDER_MVP		1
 #define WALT_TASK_BOOST_MVP	2
 #define WALT_LL_MVP		3
 #define WALT_PIPELINE_MVP	4
+#define WALT_KEYTASK_MVP	5
 
 #define WALT_NOT_MVP		-1
 
@@ -1410,6 +1520,9 @@ static inline bool task_reject_partialhalt_cpu(struct task_struct *p, int cpu)
 	return false;
 }
 
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+extern void os_cpu_get_group_prefer_cpus(struct task_struct *p, struct cpumask *perfer_cpus);
+#endif
 /* walt_find_and_choose_cluster_packing_cpu - Return a packing_cpu choice common for this cluster.
  * @start_cpu:  The cpu from the cluster to choose from
  *
@@ -1428,6 +1541,9 @@ static inline bool task_reject_partialhalt_cpu(struct task_struct *p, int cpu)
 	struct walt_rq *wrq = &per_cpu(walt_rq, start_cpu);
 	struct walt_sched_cluster *cluster = wrq->cluster;
 	cpumask_t unhalted_cpus;
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+	cpumask_t prefer_cpus;
+#endif
 	int packing_cpu;
 
 	/* if idle_enough feature is not enabled */
@@ -1435,32 +1551,46 @@ static inline bool task_reject_partialhalt_cpu(struct task_struct *p, int cpu)
 		return -1;
 	if (!sysctl_sched_cluster_util_thres_pct_clust[cluster->id])
 		return -1;
-
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+	os_cpu_get_group_prefer_cpus(p, &prefer_cpus);
+#endif
 	/* find all unhalted active cpus */
 	cpumask_andnot(&unhalted_cpus, cpu_active_mask, cpu_halt_mask);
 
 	/* find all unhalted active cpus in this cluster */
 	cpumask_and(&unhalted_cpus, &unhalted_cpus, &cluster->cpus);
-
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+	cpumask_and(&unhalted_cpus, &unhalted_cpus, &prefer_cpus);
+#endif
 	if (is_compat_thread(task_thread_info(p)))
 		/* try to find a packing cpu within 32 bit subset */
 		cpumask_and(&unhalted_cpus, &unhalted_cpus, system_32bit_el0_cpumask());
-
 	/* return the first found unhalted, active cpu, in this cluster */
 	packing_cpu = cpumask_first(&unhalted_cpus);
+
 //MIUI ADD: Task_Attribute_Sched
-	if(miui_power_enhance_feat(MIUI_POWER_ENHANCE_CLUSTER_PACKING) && cluster->id < (num_sched_clusters - 1))
+	/* Apply cluster packing decision from task_attribute module (if loaded).
+	 * Use READ_ONCE to snapshot the pointer once, preventing TOCTTOU race
+	 * between the NULL check and the indirect call if the module unloads.
+	 */
 	{
-		int second_cpu =  cpumask_next(packing_cpu, &unhalted_cpus);
-		if (task_util(p) >= (sysctl_sched_idle_enough_clust[cluster->id]/2))
-		return -1;
-		if ((second_cpu < nr_cpu_ids) && (cpumask_test_cpu(second_cpu, p->cpus_ptr)) && (cpu_util(second_cpu) < cpu_util(packing_cpu)))
-		{
-			packing_cpu = second_cpu;
-		}
+		int ret = packing_cpu;
+		miui_cluster_packing_fn fn;
+
+		rcu_read_lock();
+		fn = rcu_dereference(miui_cluster_packing_callback);
+		if (fn)
+			ret = fn(packing_cpu, cluster->id, num_sched_clusters,
+					&unhalted_cpus, p, walt_get_cpu_util,
+					walt_get_capacity_orig_of, walt_get_task_util,
+					walt_get_freq_capacity);
+		rcu_read_unlock();
+		if (ret == -1)
+			return -1;
+		packing_cpu = ret;
 	}
 //END Task_Attribute_Sched
- 
+
 	/* packing cpu must be a valid cpu for runqueue lookup */
 	if (packing_cpu >= nr_cpu_ids)
 		return -1;
@@ -1766,7 +1896,7 @@ extern void pipeline_demand(struct walt_task_struct *wts, u64 *scaled_gold_deman
 extern unsigned int sysctl_pipeline_force_config;
 extern unsigned long walt_cpu_energy(int cpu,
 				     unsigned long max_util, unsigned long sum_util);
-extern unsigned int gold_cluster_id, prime_cluster_id;
+extern unsigned int pipeline_lower_cluster_id, pipeline_higher_cluster_id;
 extern unsigned int soc_cluster_freq_table_size[MAX_CLUSTERS];
 extern unsigned int soc_cluster_freq_table[MAX_CLUSTERS][MAX_FREQ_TABLE_ENTRIES];
 struct waltgov_policy;
@@ -1776,5 +1906,174 @@ extern void early_walt_config(void);
 extern unsigned int sysctl_topapp_weight_pct;
 extern u64 trailblazer_boost_state_ns;
 extern u64 oscillate_ts_ns;
-#define GIANT_UTIL_THRESH_PCT 70
+
+/*
+ * Multiply the pct value by 10 so that division by 100 can be converted
+ * to a simple bit shift operation, ie., divide by 1024 or shift right by 10.
+ */
+#define GIANT_UTIL_THRESH_PCT 700
+extern u64 walt_rotation_stop_hyst_start_ts;
+
+enum trace_type {
+	INVALID,
+	WAKEUP_NEW,
+	UPDATE_CPU_CAPACITY,
+	CPU_STARTING,
+	CPU_DYING,
+	SET_TASK_CPU,
+	NEW_TASK_STATS,
+	ACCOUNT_IRQ,
+	FLUSH_TASK,
+	UPDATE_MISFIT_STATUS,
+	ENQUEUE_TASK,
+	DEQUEUE_TASK,
+	TRY_TO_WAKE_UP,
+	TICK_ENTRY,
+	SCHEDULER_TICK,
+	SCHEDULE,
+	CPU_CGROUP_ATTACH,
+	CPU_CGROUP_FREE,
+	CPU_CGROUP_ONLINE,
+	SCHED_FORK_INIT,
+	TTWU_COND,
+	SCHED_EXEC,
+	BUILD_PERF_DOMAINS,
+	CPU_FREQUENCY_LIMITS,
+	DO_SCHED_YIELD,
+	UPDATE_THERMAL_STATS,
+	DUP_TASK_STRUCT,
+	FREQ_QOS_ADD_REQUEST,
+	FREQ_QOS_UPDATE_REQUEST,
+	FREQ_QOS_REMOVE_REQUEST,
+	/* walt_cfs.c */
+	SELECT_TASK_RQ_FAIR,
+	BINDER_SET_PRIORITY_HOOK,
+	BINDER_RESTORE_PRIORITY_HOOK,
+	CHECK_PREEMPT_WAKEUP_FAIR,
+	REPLACE_NEXT_TASK_FAIR,
+	/* walt_lb.c */
+
+	SCHED_NOHZ_BALANCER_KICK,
+	CAN_MIGRATE_TASK,
+	FIND_BUSIEST_QUEUE,
+	SCHED_NEWIDLE_BALANCE,
+	FIND_NEW_ILB,
+
+	/* walt_rt.c */
+	WALT_SELECT_TASK_RQ_RT,
+	WALT_RT_FIND_LOWEST_RQ,
+
+	NUM_TRACE_HOOKS
+};
+
+#define MAX_STACK_DEPTH 16
+struct trace_inst_struct {
+	u64 inst_cnt[NUM_TRACE_HOOKS];
+	u64 last_inst_cnt;
+	enum trace_type type_stack[MAX_STACK_DEPTH];
+	uint top; /* top points to an empty one */
+	uint count_trace_hook[NUM_TRACE_HOOKS];
+};
+
+#ifdef TRACEHOOK_INST_CNT
+DECLARE_PER_CPU(struct trace_inst_struct, trace_inst_data);
+DECLARE_PER_CPU(u64, governor_entry);
+DECLARE_PER_CPU(u64, governor_inst);
+DECLARE_PER_CPU(uint, governor_count);
+DECLARE_PER_CPU(u64, walt_irq_work_inst);
+DECLARE_PER_CPU(u64, walt_irq_work_entry);
+DECLARE_PER_CPU(uint, walt_irq_work_count);
+DECLARE_PER_CPU(u64, utra_inst);
+DECLARE_PER_CPU(u64, utra_entry);
+DECLARE_PER_CPU(uint, utra_count);
+
+static inline u64 read_instruction_cnt(void)
+{
+	return read_sysreg_s(SYS_AMEVCNTR0_INST_RET_EL0);
+}
+
+static inline void get_entry_instr(enum trace_type type)
+{
+	int cpu;
+	struct trace_inst_struct *t;
+	u64 entry_cnt;
+
+	/* some tracehooks can switch(sleep), tracking them creates issues */
+	if (type == WAKEUP_NEW || type == CPU_CGROUP_ATTACH ||
+			type == SCHED_FORK_INIT)
+		return;
+
+	cpu = raw_smp_processor_id();
+	t = &per_cpu(trace_inst_data, cpu);
+	entry_cnt = read_instruction_cnt();
+
+	if (t->top > 0) {
+		/* add the inst so far to the parent hook we've interrupted */
+		uint prev_top = t->top - 1;
+		enum trace_type prev_type = t->type_stack[prev_top];
+
+		if (prev_top >= MAX_STACK_DEPTH)
+			/* crossed beyond our stack depth account such things in invalid bucket */
+			prev_type = INVALID;
+
+		t->inst_cnt[prev_type] += entry_cnt - t->last_inst_cnt;
+	}
+
+	t->last_inst_cnt = entry_cnt;
+	t->type_stack[t->top] = type;
+	t->top = t->top + 1;
+}
+
+static inline void update_instruction_data(enum trace_type type)
+{
+	int cpu;
+	struct trace_inst_struct *t;
+	u64 exit_cnt;
+
+	/* some tracehooks can switch, remove them */
+	if (type == WAKEUP_NEW || type == CPU_CGROUP_ATTACH ||
+			type == SCHED_FORK_INIT)
+		return;
+
+	cpu = raw_smp_processor_id();
+	t = &per_cpu(trace_inst_data, cpu);
+	exit_cnt = read_instruction_cnt();
+
+	if (t->top >= MAX_STACK_DEPTH)
+		/* We have consumed our stack depth, account these towards INVALID */
+		type = INVALID;
+	if (t->top == 0)
+		/*
+		 * Likely have migrated and unravelling the stack but no account of the prev stack
+		 * on the new cpu
+		 */
+		type = INVALID;
+
+	/* keep this snippet for stricter checks
+	 * if (t->last_inst_cnt > exit_cnt)
+	 *	 BUG();
+	 *
+	 * if (t->type != type)
+	 *	BUG();
+	 *
+	 * if (t->top == 0)
+	 *	BUG();
+	 */
+
+
+	t->inst_cnt[type] += exit_cnt - t->last_inst_cnt;
+	t->last_inst_cnt = exit_cnt;
+	if (t->top != 0)
+		t->top--;
+
+
+	/* Updating the count at the end of tracehook call */
+	t->count_trace_hook[type]++;
+}
+
+#else
+static inline void get_entry_instr(enum trace_type type) {}
+static inline void update_instruction_data(enum trace_type type) {}
+#endif
+
 #endif /* _WALT_H */

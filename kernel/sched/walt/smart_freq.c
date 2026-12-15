@@ -160,23 +160,34 @@ int sched_smart_freq_legacy_freq_handler(const struct ctl_table *table, int writ
 		&& default_freq_config[id].smart_freq_ipc_participation_mask) {
 		if (no_reason_freq >
 			default_freq_config[id].ipc_reason_config[IPC_B].freq_allowed) {
-			ret = -EINVAL;
-			goto unlock;
+			goto bypass_no_reason;
 		}
 
 		default_freq_config[id].legacy_reason_config[NO_REASON_SMART_FREQ].freq_allowed =
 			no_reason_freq;
 		default_freq_config[id].ipc_reason_config[IPC_A].freq_allowed = no_reason_freq;
+
+		if (id == 0)
+			sysctl_ipc_freq_levels_cluster0[IPC_A] = no_reason_freq;
+		else if (id == 1)
+			sysctl_ipc_freq_levels_cluster1[IPC_A] = no_reason_freq;
+		else if (id == 2)
+			sysctl_ipc_freq_levels_cluster2[IPC_A] = no_reason_freq;
+		else if (id == 3)
+			sysctl_ipc_freq_levels_cluster3[IPC_A] = no_reason_freq;
 	}
 
+bypass_no_reason:
 	for (i = 0; i < size; i += 2) {
+		if (val[i] == NO_REASON_SMART_FREQ)
+			continue;
+		ret++;
 		default_freq_config[id].legacy_reason_config[val[i]].freq_allowed =
 			val[i+1];
 		default_freq_config[id].smart_freq_participation_mask |=
 			BIT(val[i]);
 	}
 
-unlock:
 	mutex_unlock(&freq_reason_mutex);
 out:
 	return ret;
@@ -271,6 +282,9 @@ int sched_smart_freq_ipc_handler(const struct ctl_table *table, int write,
 	};
 
 	if (!smart_freq_init_done)
+		return -EINVAL;
+
+	if (!cpu_has_amu_support)
 		return -EINVAL;
 
 	mutex_lock(&freq_reason_mutex);
@@ -731,7 +745,10 @@ void smart_freq_init(const char *name)
 		goto done;
 
 	if (!strcmp(name, "SUN") || !strcmp(name, "SUNP") || !strcmp(name, "CANOE")
-			|| !strcmp(name, "ALOR_INTERPOSER")) {
+			|| !strcmp(name, "ALOR_INTERPOSER") || !strcmp(name, "WHALE")
+			|| !strcmp(name, "ALORP")
+			|| !strcmp(name, "WHALEP") || !strcmp(name, "CANOEPSG")
+			|| !strcmp(name, "ALOR") || !strcmp(name, "CANOEP")) {
 		for_each_sched_cluster(cluster) {
 			if (cluster->id == 0) {
 				/* Legacy */
@@ -805,12 +822,12 @@ void smart_freq_init(const char *name)
 				cluster->smart_freq_info->min_cycles = 7004160;
 			}
 		}
-	} else if (!strcmp(name, "ALOR")) {
+	} else if (!strcmp(name, "MALABAR")) {
 		for_each_sched_cluster(cluster) {
 			if (cluster->id == 0) {
 				/* Legacy */
 				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
-					2400000;
+					1804800;
 				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
 					1000000000;
 				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
@@ -825,12 +842,12 @@ void smart_freq_init(const char *name)
 					BIT(SBT_SMART_FREQ) |
 					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
 					BIT(PIPELINE_90FPS_SMART_FREQ) |
-					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
-					BIT(THERMAL_ROTATION_SMART_FREQ);
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ);
+
 			} else if (cluster->id == 1) {
 				/* Legacy */
 				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
-					3513600;
+					2054400;
 				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
 					1000000000;
 				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
@@ -845,8 +862,7 @@ void smart_freq_init(const char *name)
 					BIT(SBT_SMART_FREQ) |
 					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
 					BIT(PIPELINE_90FPS_SMART_FREQ) |
-					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ) |
-					BIT(THERMAL_ROTATION_SMART_FREQ);
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ);
 			}
 		}
 	} else if (!strcmp(name, "TUNA")) {
@@ -980,6 +996,50 @@ void smart_freq_init(const char *name)
 				/* Legacy */
 				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
 					2147483647;
+				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[4].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->smart_freq_participation_mask |=
+					BIT(BOOST_SMART_FREQ) |
+					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
+					BIT(BIG_TASKCNT_SMART_FREQ) |
+					BIT(SBT_SMART_FREQ) |
+					BIT(TRAILBLAZER_SMART_FREQ) |
+					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
+					BIT(PIPELINE_90FPS_SMART_FREQ) |
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ);
+			}
+		}
+	} else if (!strcmp(name, "CHORA")) {
+
+		for_each_sched_cluster(cluster) {
+			if (cluster->id == 0) {
+				/* Legacy */
+				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
+					1708800;
+				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->legacy_reason_config[4].hyst_ns =
+					1000000000;
+				cluster->smart_freq_info->smart_freq_participation_mask |=
+					BIT(BOOST_SMART_FREQ) |
+					BIT(SUSTAINED_HIGH_UTIL_SMART_FREQ) |
+					BIT(BIG_TASKCNT_SMART_FREQ) |
+					BIT(SBT_SMART_FREQ) |
+					BIT(TRAILBLAZER_SMART_FREQ) |
+					BIT(PIPELINE_60FPS_OR_LESSER_SMART_FREQ) |
+					BIT(PIPELINE_90FPS_SMART_FREQ) |
+					BIT(PIPELINE_120FPS_OR_GREATER_SMART_FREQ);
+
+			} else if (cluster->id == 1) {
+				/* Legacy */
+				cluster->smart_freq_info->legacy_reason_config[0].freq_allowed =
+					2150400;
 				cluster->smart_freq_info->legacy_reason_config[2].hyst_ns =
 					1000000000;
 				cluster->smart_freq_info->legacy_reason_config[3].hyst_ns =
