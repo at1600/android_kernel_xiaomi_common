@@ -196,5 +196,9 @@ obj-$(CONFIG_DPLL)		+= dpll/
 
 obj-$(CONFIG_S390)		+= s390/
 
+#xiaomi
+obj-y				+= xiaomi/
+obj-$(CONFIG_MIHW)		+= mihw/
+
 #Re-Kernel Support
 obj-$(CONFIG_REKERNEL)		+= rekernel/

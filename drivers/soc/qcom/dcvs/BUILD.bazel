@@ -1,0 +1,235 @@
+load("//build/kernel/kleaf:kernel.bzl", "kernel_module")
+
+kernel_module(
+    name = "bwmon",
+    out = "bwmon.ko",
+    kconfig_condition = "CONFIG_QCOM_BWMON",
+    srcs = [
+        # do not sort
+        "bwmon.c",
+        "bwmon.h",
+        "trace-dcvs.h",
+    ],
+    deps = [
+        # do not sort
+        "//kernel/sched/walt:sched-walt",
+        "//drivers/soc/qcom:socinfo",
+        ":qcom-dcvs",
+        ":dcvs_fp",
+        "//drivers/soc/qcom:qcom_rpmh",
+        "//drivers/soc/qcom:cmd-db",
+        "//drivers/soc/qcom:crm-v2",
+        "//kernel/trace:qcom_ipc_logging",
+        "//drivers/soc/qcom:minidump",
+        "//drivers/soc/qcom:smem",
+        "//drivers/soc/qcom:debug_symbol",
+        "//drivers/dma-buf/heaps:qcom_dma_heaps",
+        "//drivers/iommu:msm_dma_iommu_mapping",
+        "//drivers/soc/qcom/mem_buf:mem_buf_dev",
+        "//drivers/soc/qcom:secure_buffer",
+        "//drivers/firmware/qcom:qcom-scm",
+        "//drivers/virt/gunyah:gh_rm_drv",
+        "//drivers/virt/gunyah:gh_msgq",
+        "//drivers/virt/gunyah:gh_dbl",
+        "//arch/arm64/gunyah:gh_arm_drv",
+        "//drivers/mihw:mist",
+    ],
+)
+
+kernel_module(
+    name = "dcvs_fp",
+    out = "dcvs_fp.ko",
+    kconfig_condition = "CONFIG_QCOM_DCVS_FP",
+    srcs = [
+        # do not sort
+        "dcvs_fp.c",
+        "dcvs_private.h",
+    ],
+    deps = [
+        # do not sort
+        "//drivers/soc/qcom:qcom_rpmh",
+        "//drivers/soc/qcom:cmd-db",
+        "//drivers/soc/qcom:crm-v2",
+        "//kernel/trace:qcom_ipc_logging",
+        "//drivers/soc/qcom:minidump",
+        "//drivers/soc/qcom:smem",
+        "//drivers/soc/qcom:debug_symbol",
+        "//drivers/dma-buf/heaps:qcom_dma_heaps",
+        "//drivers/iommu:msm_dma_iommu_mapping",
+        "//drivers/soc/qcom/mem_buf:mem_buf_dev",
+        "//drivers/soc/qcom:secure_buffer",
+        "//drivers/firmware/qcom:qcom-scm",
+        "//drivers/virt/gunyah:gh_rm_drv",
+        "//drivers/virt/gunyah:gh_msgq",
+        "//drivers/virt/gunyah:gh_dbl",
+        "//arch/arm64/gunyah:gh_arm_drv",
+    ],
+)
+
+kernel_module(
+    name = "memlat",
+    out = "memlat.ko",
+    kconfig_condition = "CONFIG_QCOM_MEMLAT",
+    srcs = [
+        # do not sort
+        "memlat.c",
+        "trace-dcvs.h",
+    ],
+    deps = [
+        # do not sort
+        ":qcom-pmu-lib",
+        "//drivers/perf:qcom_llcc_pmu",
+        "//drivers/soc/qcom:cpu_phys_log_map",
+        ":qcom-dcvs",
+        ":dcvs_fp",
+        ":qcom_scmi_client",
+        "//drivers/soc/qcom:qcom_rpmh",
+        "//drivers/soc/qcom:cmd-db",
+        "//drivers/soc/qcom:crm-v2",
+        "//kernel/trace:qcom_ipc_logging",
+        "//drivers/soc/qcom:minidump",
+        "//drivers/soc/qcom:smem",
+        "//drivers/soc/qcom:debug_symbol",
+        "//drivers/dma-buf/heaps:qcom_dma_heaps",
+        "//drivers/iommu:msm_dma_iommu_mapping",
+        "//drivers/soc/qcom/mem_buf:mem_buf_dev",
+        "//drivers/soc/qcom:secure_buffer",
+        "//drivers/firmware/qcom:qcom-scm",
+        "//drivers/virt/gunyah:gh_rm_drv",
+        "//drivers/virt/gunyah:gh_msgq",
+        "//drivers/virt/gunyah:gh_dbl",
+        "//arch/arm64/gunyah:gh_arm_drv",
+        "//drivers/mihw:mist",
+    ],
+)
+
+kernel_module(
+    name = "qcom-dcvs",
+    out = "qcom-dcvs.ko",
+    kconfig_condition = "CONFIG_QCOM_DCVS",
+    srcs = [
+        # do not sort
+        "dcvs.c",
+        "dcvs_epss.c",
+        "dcvs_icc.c",
+        "dcvs_private.h",
+        "trace-dcvs.c",
+        "trace-dcvs.h",
+    ],
+    deps = [
+        # do not sort
+        ":dcvs_fp",
+        "//drivers/soc/qcom:qcom_rpmh",
+        "//drivers/soc/qcom:cmd-db",
+        "//drivers/soc/qcom:crm-v2",
+        "//kernel/trace:qcom_ipc_logging",
+        "//drivers/soc/qcom:minidump",
+        "//drivers/soc/qcom:smem",
+        "//drivers/soc/qcom:debug_symbol",
+        "//drivers/dma-buf/heaps:qcom_dma_heaps",
+        "//drivers/iommu:msm_dma_iommu_mapping",
+        "//drivers/soc/qcom/mem_buf:mem_buf_dev",
+        "//drivers/soc/qcom:secure_buffer",
+        "//drivers/firmware/qcom:qcom-scm",
+        "//drivers/virt/gunyah:gh_rm_drv",
+        "//drivers/virt/gunyah:gh_msgq",
+        "//drivers/virt/gunyah:gh_dbl",
+        "//arch/arm64/gunyah:gh_arm_drv",
+    ],
+)
+
+kernel_module(
+    name = "qcom-pmu-lib",
+    out = "qcom-pmu-lib.ko",
+    kconfig_condition = "CONFIG_QCOM_PMU_LIB",
+    srcs = [
+        # do not sort
+        "pmu_lib.c",
+    ],
+    deps = [
+        # do not sort
+        "//drivers/perf:qcom_llcc_pmu",
+        "//drivers/soc/qcom:cpu_phys_log_map",
+        ":qcom_scmi_client",
+    ],
+)
+
+kernel_module(
+    name = "qcom_scmi_client",
+    out = "qcom_scmi_client.ko",
+    kconfig_condition = "CONFIG_QTI_QCOM_SCMI_CLIENT",
+    srcs = [
+        # do not sort
+        "qcom_scmi_client.c",
+    ],
+)
+
+kernel_module(
+    name = "llcc_miss",
+    out = "llcc_miss.ko",
+    kconfig_condition = "CONFIG_QCOM_LLCC_MISS",
+    srcs = [
+        # do not sort
+        "llcc_miss.c",
+        "bus_prof.h",
+        "trace-bus-prof.h",
+    ],
+    deps = [
+        # do not sort
+        "//drivers/firmware/qcom:qcom-scm",
+        ":trace-bus-prof",
+    ],
+)
+
+kernel_module(
+    name = "trace-bus-prof",
+    out = "trace-bus-prof.ko",
+    kconfig_condition = "CONFIG_QCOM_BUS_PROF",
+    srcs = [
+        # do not sort
+        "bus_prof.h",
+        "trace-bus-prof.c",
+        "trace-bus-prof.h",
+    ],
+    deps = [
+        # do not sort
+        "//drivers/firmware/qcom:qcom-scm",
+    ],
+)
+
+kernel_module(
+    name = "llcc_occ",
+    out = "llcc_occ.ko",
+    kconfig_condition = "CONFIG_QCOM_LLCC_OCCUPANCY",
+    srcs = [
+        # do not sort
+        "llcc_occ.c",
+        "bus_prof.h",
+        "trace-bus-prof.h",
+    ],
+    deps = [
+        # do not sort
+        "//drivers/firmware/qcom:qcom-scm",
+        ":trace-bus-prof",
+    ],
+)
+
+kernel_module(
+    name = "mem_lat_prof",
+    out = "mem_lat_prof.ko",
+    kconfig_condition = "CONFIG_QCOM_BUS_LAT",
+    srcs = [
+        # do not sort
+        "mem_lat_prof.c",
+        "smci_mem_lat.h",
+        "bus_prof.h",
+        "trace-bus-prof.h",
+    ],
+    deps = [
+        # do not sort
+        "//drivers/firmware/qcom:qcom-scm",
+        ":trace-bus-prof",
+        "//drivers/firmware/qcom/si_core:si_core_module",
+    ],
+)
+

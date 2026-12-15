@@ -9,6 +9,20 @@
 #include "walt.h"
 #include "trace.h"
 #include "sysctl_walt_stats.h"
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+#include "../xiaomi_sched/qcom/rtg/rtg_pfr_cpu.h"
+#endif
+#if IS_ENABLED(CONFIG_OS_CPU_SCHED_VIP)
+#include "../xiaomi_sched/common/vip_sched/vip_sched.h"
+#endif
+#if IS_ENABLED(CONFIG_MIPLAT_GAME) || IS_ENABLED(CONFIG_OS_CPU_PLAT_COMMON)
+#include <linux/os-cpu/plat_common.h>
+#endif
+
+//MIUI ADD: Performance_BoostFramework
+EXPORT_TRACEPOINT_SYMBOL_GPL(sched_assi_newly_idle_balance_task_fit);
+//END Performance_BoostFramework
+
 
 
 inline unsigned long walt_lb_cpu_util(int cpu)
@@ -257,6 +271,15 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 	if (pipeline_in_progress() && walt_pipeline_low_latency_task(p))
 		return false;
 
+#if IS_ENABLED(CONFIG_OS_CPU_SCHED_VIP)
+	/* Don't migrate the vip task which is running on prefer-cpu */
+	if (is_vip_task(p)) {
+		return false;
+	}
+#endif
+
+
+
 	if (to_lower) {
 		if (wts->iowaited && (wts->demand_scaled < MIN_UTIL_FOR_STORAGE_BALANCING))
 			return false;
@@ -272,6 +295,11 @@ static inline bool _walt_can_migrate_task(struct task_struct *p, int dst_cpu,
 			wrq->walt_stats.nr_big_tasks < 2)
 			return false;
 	}
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+	if (!os_cpu_can_migrate_task(p, task_cpu(p), dst_cpu)) {
+		return false;
+	}
+#endif
 
 	/* Don't detach task if dest cpu is halted */
 	if (cpu_halted(dst_cpu))
@@ -284,6 +312,18 @@ static inline bool need_active_lb(struct task_struct *p, int dst_cpu,
 				  int src_cpu)
 {
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
+
+#if IS_ENABLED(CONFIG_OS_CPU_SCHED_VIP)
+	/* Don't migrate the vip task which is running on prefer-cpu */
+	if (is_vip_task(p)) {
+		return false;
+	}
+#endif
+
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+	if (!os_cpu_can_migrate_task(p, src_cpu, dst_cpu))
+		return false;
+#endif
 
 	if (cpu_rq(src_cpu)->active_balance)
 		return false;
@@ -401,6 +441,12 @@ static int walt_lb_pull_tasks(int dst_cpu, int src_cpu,
 					!p->se.sched_delayed &&
 					need_active_lb(p, dst_cpu, src_cpu)) {
 				bool success;
+
+#ifdef CONFIG_MIGT_WALT
+				if (game_migt_should_skip_migrate_hook && game_migt_should_skip_migrate_hook(p, dst_cpu))
+					continue;
+#endif
+
 				active_balance = true;
 				src_rq->active_balance = 1;
 				src_rq->push_cpu = dst_cpu;
@@ -702,10 +748,8 @@ void walt_lb_tick(struct rq *rq)
 	struct walt_rq *prev_wrq = &per_cpu(walt_rq, cpu_of(rq));
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 
-	raw_spin_lock(&rq->__lock);
-	if (available_idle_cpu(prev_cpu) && is_reserved(prev_cpu) && !rq->active_balance)
-		clear_reserved(prev_cpu);
-	raw_spin_unlock(&rq->__lock);
+	if (walt_quiet_state)
+		return;
 
 	if (is_storage_boost()) {
 		if (rq->cpu == 0) {
@@ -719,8 +763,6 @@ void walt_lb_tick(struct rq *rq)
 
 	if (!walt_fair_task(p))
 		return;
-
-	walt_cfs_tick(rq);
 
 	if (!rq->misfit_task_load || storage_balance)
 		return;
@@ -743,7 +785,11 @@ void walt_lb_tick(struct rq *rq)
 		goto out_unlock;
 
 	/* prevent active task migration to busy or same/lower capacity CPU */
-	if (!available_idle_cpu(new_cpu) || !check_for_higher_capacity(new_cpu, prev_cpu))
+	if (!available_idle_cpu(new_cpu) ||
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+		!os_cpu_can_migrate_task(p, prev_cpu, new_cpu) ||
+#endif
+		!check_for_higher_capacity(new_cpu, prev_cpu))
 		goto out_unlock;
 
 	if (!is_min_possible_cluster_cpu(prev_cpu) && !task_fits_max(p, new_cpu))
@@ -798,11 +844,16 @@ static bool walt_balance_rt(struct rq *this_rq)
 	struct task_struct *p;
 	struct walt_task_struct *wts;
 	bool pulled = false;
+//MIUI ADD: Performance_BoostFramework
+	bool skip = false;
+//END Performance_BoostFramework
 	u64 wallclock;
 
 	/* can't help if this has a runnable RT */
 	if (sched_rt_runnable(this_rq))
 		return false;
+
+
 
 	/* check if any CPU has a pushable RT task */
 	for_each_possible_cpu(i) {
@@ -829,6 +880,18 @@ static bool walt_balance_rt(struct rq *this_rq)
 
 	if (!p)
 		goto unlock;
+
+#if IS_ENABLED(CONFIG_OS_CPU_RTG_WALT)
+	if (arch_scale_cpu_capacity(this_cpu) < os_cpu_get_group_prefer_util(p) ||
+		!os_cpu_can_migrate_task(p, src_cpu, this_cpu))
+		goto unlock;
+#endif
+
+//MIUI ADD: Performance_BoostFramework
+	trace_sched_assi_newly_idle_balance_task_fit(p, this_rq, &skip);
+	if (skip)
+		goto unlock;
+//END Performance_BoostFramework
 
 	if (!cpumask_test_cpu(this_cpu, p->cpus_ptr))
 		goto unlock;
@@ -890,9 +953,12 @@ static void walt_newidle_balance(struct rq *this_rq,
 	int i;
 	struct task_struct *pulled_task_struct = NULL;
 
+
 	if (unlikely(walt_disabled))
 		return;
 
+	if (walt_quiet_state)
+		return;
 	/*
 	 * newly idle load balance is completely handled here, so
 	 * set done to skip the load balance by the caller.
@@ -941,6 +1007,15 @@ static void walt_newidle_balance(struct rq *this_rq,
 
 	help_min_cap = should_help_min_cap(this_cpu);
 	raw_spin_unlock(&this_rq->__lock);
+
+#if IS_ENABLED(CONFIG_OS_CPU_SCHED_VIP)
+	/* No need do more balance if vip balance occurs */
+	if (vip_sched_newidle_balance(this_rq)) {
+		*pulled_task = 1;
+		goto unlock;
+	}
+#endif
+
 
 	/*
 	 * careful, we dropped the lock, and has to be acquired
@@ -999,6 +1074,7 @@ found_busy_cpu:
 	if (this_rq->nr_running > 0 || (busy_cpu == this_cpu))
 		goto unlock;
 
+
 	*pulled_task = walt_lb_pull_tasks(this_cpu, busy_cpu, &pulled_task_struct);
 
 unlock:
@@ -1031,6 +1107,9 @@ void walt_smp_newidle_balance(void *ignored)
 	int pulled_task;
 	int done = 0;
 
+	if (walt_quiet_state)
+		return;
+
 	rq_lock(rq, &rf);
 	update_rq_clock(rq);
 	walt_newidle_balance(rq, &rf, &pulled_task, &done, true);
@@ -1062,12 +1141,17 @@ static void walt_find_busiest_queue(void *unused, int dst_cpu,
 
 	if (unlikely(walt_disabled))
 		return;
+
+	if (walt_quiet_state)
+		return;
+
+	get_entry_instr(FIND_BUSIEST_QUEUE);
 	*done = 1;
 	*busiest = NULL;
 
 	/* if dst_cpu is having high irq load skip searching busy cpu for this */
 	if (sched_cpu_high_irqload(dst_cpu))
-		return;
+		goto out;
 
 	/*
 	 * same cluster means, there will only be 1
@@ -1095,6 +1179,8 @@ done:
 		*busiest = cpu_rq(busiest_cpu);
 
 	trace_walt_find_busiest_queue(dst_cpu, busiest_cpu, src_mask.bits[0]);
+out:
+	update_instruction_data(FIND_BUSIEST_QUEUE);
 }
 
 /*
@@ -1110,8 +1196,13 @@ static void walt_nohz_balancer_kick(void *unused, struct rq *rq,
 {
 	if (unlikely(walt_disabled))
 		return;
+
+	if (walt_quiet_state)
+		return;
+
 	*done = 1;
 
+	get_entry_instr(SCHED_NOHZ_BALANCER_KICK);
 	/*
 	 * tick path migration takes care of misfit task.
 	 * so we have to check for nr_running >= 2 here.
@@ -1120,6 +1211,7 @@ static void walt_nohz_balancer_kick(void *unused, struct rq *rq,
 		*flags = NOHZ_KICK_MASK;
 		trace_walt_nohz_balance_kick(rq);
 	}
+	update_instruction_data(SCHED_NOHZ_BALANCER_KICK);
 }
 
 static void walt_can_migrate_task(void *unused, struct task_struct *p,
@@ -1129,14 +1221,21 @@ static void walt_can_migrate_task(void *unused, struct task_struct *p,
 
 	if (unlikely(walt_disabled))
 		return;
+
+	if (walt_quiet_state)
+		return;
+
+	get_entry_instr(CAN_MIGRATE_TASK);
 	to_lower = check_for_higher_capacity(task_cpu(p), dst_cpu);
 	to_higher = check_for_higher_capacity(dst_cpu, task_cpu(p));
 
 	if (_walt_can_migrate_task(p, dst_cpu, to_lower,
 				to_higher, true))
-		return;
+		goto out;
 
 	*can_migrate = 0;
+out:
+	update_instruction_data(CAN_MIGRATE_TASK);
 }
 
 static void walt_sched_newidle_balance(void *unused, struct rq *this_rq,
@@ -1152,10 +1251,15 @@ static void walt_sched_newidle_balance(void *unused, struct rq *this_rq,
 	if (unlikely(walt_disabled))
 		return;
 
+	if (walt_quiet_state)
+		return;
+
+	get_entry_instr(SCHED_NEWIDLE_BALANCE);
 	if (this_rq->ttwu_pending)
 		done = 0;
 	else
 		walt_newidle_balance(this_rq, rf, pulled_task, done, false);
+	update_instruction_data(SCHED_NEWIDLE_BALANCE);
 }
 
 u64 oscillate_ts_ns;
@@ -1168,6 +1272,9 @@ void sched_walt_oscillate(unsigned int busy_cpu)
 	struct walt_task_struct *wts;
 	unsigned long flags;
 	int no_oscillate_reason = 0;
+
+	if (walt_quiet_state)
+		return;
 
 	if (!should_oscillate(busy_cpu, &no_oscillate_reason))
 		goto out_fail;
@@ -1247,32 +1354,90 @@ static void walt_find_new_ilb(void *unused, struct cpumask *nohz_idle_cpus_mask,
 		int *ilb)
 {
 	int cpu, i;
+	bool cluster_loaded = false, paused = false;
+	unsigned long total_util, total_capacity;
 
 	if (unlikely(walt_disabled))
 		return;
 
-	*ilb = nr_cpu_ids;
+	get_entry_instr(FIND_NEW_ILB);
+	/*
+	 * if WALT doesn't find any target cpu return -1 this ensures
+	 * scheduler core skips in further cpu selections.
+	 */
+	*ilb = -1;
+
+	if (walt_quiet_state)
+		return;
+
 	for (i = 0; i < num_sched_clusters - 1; i++) {
 		for_each_cpu_and(cpu, nohz_idle_cpus_mask, &cpu_array[0][i]) {
 			if (cpu == smp_processor_id())
 				continue;
 			if (available_idle_cpu(cpu) && cpu_online(cpu)) {
 				*ilb = cpu;
-				return;
+				goto out;
 			}
 		}
 	}
 
+	/*
+	 * scan all idle cpus in non-prime clusters in second pass
+	 * misfit task will move to prime as part of either active
+	 * load balance or through wakeup path.
+	 */
 	for (i = 0; i < num_sched_clusters - 1; i++) {
+		total_util = 0;
+		total_capacity = 0;
+		paused = false;
 		for_each_cpu(cpu, &cpu_array[0][i]) {
+			if (!paused) {
+				paused = cpu_halted(cpu) || cpu_partial_halted(cpu);
+				total_util += walt_lb_cpu_util(cpu);
+				total_capacity += capacity_orig_of(cpu);
+			}
+
 			if (cpu == smp_processor_id())
 				continue;
 			if (available_idle_cpu(cpu) && cpu_online(cpu)) {
 				*ilb = cpu;
-				return;
+				goto out;
+			}
+
+		}
+
+		/*
+		 * if none of the cpus are paused and cluster is loaded beyond 80% then
+		 * continue with prime cluster.
+		 */
+		if (!paused && ((total_capacity * 80) < (total_util * 100)))
+			cluster_loaded = true;
+	}
+
+
+	/* Find max cap cpus as lower clusters are busy */
+	if (cluster_loaded) {
+		for_each_cpu_and(cpu, nohz_idle_cpus_mask, &cpu_array[0][num_sched_clusters - 1]) {
+			if (cpu == smp_processor_id())
+				continue;
+			if (available_idle_cpu(cpu) && cpu_online(cpu)) {
+				*ilb = cpu;
+				goto out;
+			}
+		}
+
+		for_each_cpu_andnot(cpu, &cpu_array[0][num_sched_clusters - 1],
+									nohz_idle_cpus_mask) {
+			if (cpu == smp_processor_id())
+				continue;
+			if (available_idle_cpu(cpu) && cpu_online(cpu)) {
+				*ilb = cpu;
+				goto out;
 			}
 		}
 	}
+out:
+	update_instruction_data(FIND_NEW_ILB);
 }
 
 void walt_lb_init(void)
@@ -1286,6 +1451,7 @@ void walt_lb_init(void)
 	register_trace_android_rvh_find_busiest_queue(walt_find_busiest_queue, NULL);
 	register_trace_android_rvh_sched_newidle_balance(walt_sched_newidle_balance, NULL);
 	register_trace_android_rvh_find_new_ilb(walt_find_new_ilb, NULL);
+
 
 	for_each_cpu(cpu, cpu_possible_mask) {
 		call_single_data_t *csd;
