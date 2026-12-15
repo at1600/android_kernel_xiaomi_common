@@ -11,7 +11,7 @@ unsigned long __read_mostly soc_flags;
 unsigned int trailblazer_floor_freq[MAX_CLUSTERS];
 cpumask_t asym_cap_sibling_cpus;
 //MIUI_ADD: Task_Attribute_Sched
-unsigned int __read_mostly miui_power_enhance;
+unsigned long __read_mostly miui_power_enhance;
 //END Task_Attribute_Sched
 cpumask_t pipeline_sync_cpus;
 cpumask_t storage_boost_cpus;
@@ -43,6 +43,7 @@ void walt_config(void)
 //MIUI_ADD: Task_Attribute_Sched
         miui_power_enhance = 0;
 //END Task_Attribute_Sched
+	sysctl_input_boost_ms = 40;
 	sysctl_sched_min_task_util_for_boost = 51;
 	sysctl_sched_min_task_util_for_uclamp = 51;
 	sysctl_sched_min_task_util_for_colocation = 35;

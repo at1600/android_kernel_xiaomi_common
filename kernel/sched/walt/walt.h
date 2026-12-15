@@ -425,7 +425,6 @@ extern int register_walt_callback(void);
 extern int input_boost_init(void);
 extern int core_ctl_init(void);
 extern void rebuild_sched_domains(void);
-
 extern atomic64_t walt_irq_work_lastq_ws;
 extern unsigned int __read_mostly sched_ravg_window;
 extern int min_possible_cluster_id;
@@ -517,18 +516,6 @@ extern struct list_head cluster_head;
 #define for_each_sched_cluster(cluster) \
 	list_for_each_entry_rcu(cluster, &cluster_head, list)
 
-//MIUI ADD: Camera_CamSched
-#ifdef CONFIG_MI_CAM_WALT
-extern int sysctl_sched_freq_cam_cpu02_pressure_enable;
-struct waltgov_cam_cpu {
-	unsigned long	util;
-	unsigned long	cap;
-	int	util_thresh;
-	int	inflate_factor;
-};
-#endif
-//END Camera_CamSched
-
 static inline struct walt_sched_cluster *cpu_cluster(int cpu)
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
@@ -618,7 +605,6 @@ extern unsigned int pipeline_swap_util_th;
 #define WALT_CPUFREQ_SMART_FREQ_BIT		BIT(9)
 #define WALT_CPUFREQ_UCLAMP_BIT			BIT(10)
 #define WALT_CPUFREQ_PIPELINE_BUSY_BIT		BIT(11)
-
 /* CPUFREQ_REASON_LOAD is unused. If reasons value is 0, this indicates
  * that no extra features were enforced, and the frequency aligns with
  * the highest raw workload executing on one of the CPUs within the
@@ -652,7 +638,7 @@ extern unsigned int pipeline_swap_util_th;
 #define MIUI_POWER_ENHANCE_IPC			BIT(1)
 #define MIUI_POWER_ENHANCE_CLUSTER_PACKING			BIT(2)
 #define MIUI_POWER_ENHANCE_CPU_BUSY_THRES		BIT(3)
-extern unsigned int __read_mostly miui_power_enhance;
+extern unsigned long __read_mostly miui_power_enhance;
 #define miui_power_enhance_feat(feat)		(miui_power_enhance & feat)
 #define miui_power_enhance_feat_set(feat)	(miui_power_enhance |= feat)
 #define miui_power_enhance_feat_unset(feat)	(miui_power_enhance &= ~feat)
@@ -1459,6 +1445,7 @@ static inline bool task_reject_partialhalt_cpu(struct task_struct *p, int cpu)
 	if (is_compat_thread(task_thread_info(p)))
 		/* try to find a packing cpu within 32 bit subset */
 		cpumask_and(&unhalted_cpus, &unhalted_cpus, system_32bit_el0_cpumask());
+
 	/* return the first found unhalted, active cpu, in this cluster */
 	packing_cpu = cpumask_first(&unhalted_cpus);
 //MIUI ADD: Task_Attribute_Sched

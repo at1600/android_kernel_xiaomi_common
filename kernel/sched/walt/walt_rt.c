@@ -93,7 +93,7 @@ int sched_long_running_rt_task_ms_handler(const struct ctl_table *table, int wri
 	return ret;
 }
 
-static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpumask *lowest_mask,
+extern void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpumask *lowest_mask,
 					  int ret, int *best_cpu)
 {
 	int cpu;
@@ -200,6 +200,7 @@ static void walt_rt_energy_aware_wake_cpu(struct task_struct *task, struct cpuma
 
 	rcu_read_unlock();
 }
+EXPORT_SYMBOL_GPL(walt_rt_energy_aware_wake_cpu);
 
 #ifdef CONFIG_UCLAMP_TASK
 static inline bool walt_rt_task_fits_capacity(struct task_struct *p, int cpu)
@@ -275,11 +276,11 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 	    cpumask_test_cpu(this_cpu, task->cpus_ptr) &&
 	    cpumask_test_cpu(this_cpu, &wts->reduce_mask) &&
 	    walt_should_honor_rt_sync(this_cpu_rq, task, sync)) {
-
 		fastpath = SYNC_WAKEUP;
 		*new_cpu = this_cpu;
 		goto out;
 	}
+
 	*new_cpu = cpu; /* previous CPU as back up */
 	rq = cpu_rq(cpu);
 
@@ -323,6 +324,7 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 				lowest_mask, walt_rt_task_fits_capacity);
 
 	packing_cpu = walt_find_and_choose_cluster_packing_cpu(0, task);
+
 	if (packing_cpu >= 0) {
 		while (packing_cpu < WALT_NR_CPUS) {
 			if (cpumask_test_cpu(packing_cpu, &wts->reduce_mask) &&
@@ -341,7 +343,9 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 			goto unlock;
 		}
 	}
+
 	cpumask_and(&lowest_mask_reduced, lowest_mask, &wts->reduce_mask);
+
 	if (!cpumask_empty(&lowest_mask_reduced))
 		walt_rt_energy_aware_wake_cpu(task, &lowest_mask_reduced, ret, &target);
 	if (target == -1)
@@ -356,13 +360,13 @@ static void walt_select_task_rq_rt(void *unused, struct task_struct *task, int c
 	if (target != -1 &&
 	    (may_not_preempt || task->prio < cpu_rq(target)->rt.highest_prio.curr))
 		*new_cpu = target;
-
 	/* if backup or chosen cpu is halted, pick something else */
 	if (cpu_halted(*new_cpu)) {
 		cpumask_t non_halted;
 
 		/* choose the lowest-order, unhalted, allowed CPU */
 		cpumask_andnot(&non_halted, task->cpus_ptr, cpu_halt_mask);
+
 		target = cpumask_first(&non_halted);
 		if (target < nr_cpu_ids)
 			*new_cpu = target;
@@ -408,11 +412,14 @@ static void walt_rt_find_lowest_rq(void *unused, struct task_struct *sched_ctx,
 			goto out;
 		}
 	}
+
 	cpumask_and(&lowest_mask_reduced, lowest_mask, &wts->reduce_mask);
+
 	if (!cpumask_empty(&lowest_mask_reduced))
 		walt_rt_energy_aware_wake_cpu(sched_ctx, &lowest_mask_reduced, ret, best_cpu);
 	if (*best_cpu == -1)
 		walt_rt_energy_aware_wake_cpu(sched_ctx, lowest_mask, ret, best_cpu);
+
 	/*
 	 * Walt was not able to find a non-halted best cpu. Ensure that
 	 * find_lowest_rq doesn't use a halted cpu going forward, but

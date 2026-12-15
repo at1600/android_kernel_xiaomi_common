@@ -22,16 +22,6 @@ EXPORT_PER_CPU_SYMBOL_GPL(waltgov_cb_data);
 DEFINE_PER_CPU(struct waltgov_cpu, waltgov_cpu);
 DEFINE_PER_CPU(struct waltgov_tunables *, cached_tunables);
 
-// MIUI ADD: Camera_CamSched
-#ifdef CONFIG_MI_CAM_WALT
-DEFINE_PER_CPU(struct waltgov_cam_cpu, waltgov_cam_cpu);
-EXPORT_PER_CPU_SYMBOL_GPL(waltgov_cam_cpu);
-typedef void (*cam_set_next_freq_f)(unsigned long driving_util, unsigned int driving_cpu, unsigned long driving_freq,
-		unsigned long *next_freq, struct cpufreq_policy *policy, bool *need_freq_update);
-static cam_set_next_freq_f cam_set_freq_hook = NULL;
-#endif
-// END Camera_CamSched
-
 #define DEFAULT_TARGET_LOAD (0)
 static int default_target_loads[] = {DEFAULT_TARGET_LOAD};
 
@@ -222,23 +212,6 @@ unsigned long walt_map_util_freq(unsigned long util,
 	return (util_boost_factor * util/cap);
 }
 
-//MIUI ADD: Camera_CamSched
-#ifdef CONFIG_MI_CAM_WALT
-void register_cam_freq_hook(cam_set_next_freq_f f)
-{
-	if (likely(f))
-		cam_set_freq_hook = f;
-}
-EXPORT_SYMBOL_GPL(register_cam_freq_hook);
-
-void unregister_cam_freq_hook(void)
-{
-	cam_set_freq_hook = NULL;
-}
-EXPORT_SYMBOL_GPL(unregister_cam_freq_hook);
-#endif
-//END Camera_CamSched
-
 static inline unsigned int get_adaptive_level_1(struct waltgov_policy *wg_policy)
 {
 	return(max(wg_policy->tunables->adaptive_level_1,
@@ -333,10 +306,6 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 			wg_policy->policy->related_cpus, PAUSE_THERMAL);
 	bool reset_need_freq_update = false;
 	unsigned int j;
-
-#ifdef CONFIG_MI_CAM_WALT
-	unsigned long cam_freq;
-#endif
 
 	if (soc_feat(SOC_ENABLE_THERMAL_HALT_LOW_FREQ_BIT)) {
 		if (thermal_isolated_now) {
@@ -448,16 +417,6 @@ static unsigned int get_next_freq(struct waltgov_policy *wg_policy,
 		freq = freq_cap[PARTIAL_HALT_CAP][cluster->id];
 		wg_driv_cpu->reasons |= CPUFREQ_REASON_PARTIAL_HALT_CAP_BIT;
 	}
-
-#ifdef CONFIG_MI_CAM_WALT
-	if (sysctl_sched_freq_cam_cpu02_pressure_enable) {
-		cam_freq = freq;
-		if (cam_set_freq_hook) {
-			cam_set_freq_hook(util, wg_policy->driving_cpu, freq, &cam_freq, policy, &wg_policy->need_freq_update);
-		}
-		freq = cam_freq;
-	}
-#endif
 
 	if ((wg_driv_cpu->flags & WALT_CPUFREQ_UCLAMP_BIT) &&
 		((wrq->uclamp_limit[UCLAMP_MIN] != 0) ||
@@ -658,15 +617,6 @@ static unsigned int waltgov_next_freq_shared(struct waltgov_cpu *wg_cpu, u64 tim
 		}
 
 		waltgov_walt_adjust(j_wg_cpu, j_util, j_nl, &util, &max);
-//MIUI ADD: Camera_CamSched
-#ifdef CONFIG_MI_CAM_WALT
-		struct waltgov_cam_cpu *wg_cam_cpu = &per_cpu(waltgov_cam_cpu, j);
-		wg_cam_cpu->util = j_util;
-		wg_cam_cpu->cap = max;
-		wg_cam_cpu->util_thresh = j_wg_cpu->wg_policy->zone_util[0].util_thresh;
-		wg_cam_cpu->inflate_factor = j_wg_cpu->wg_policy->zone_util[0].inflate_factor;
-#endif
-//END Camera_CamSched
 	}
 
 	return get_next_freq(wg_policy, util, max, wg_cpu, time);

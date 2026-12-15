@@ -1390,6 +1390,7 @@ static void migrate_busy_time_subtraction(struct task_struct *p, int new_cpu)
 		if (wts->enqueue_after_migration == 2)
 			migrate_inter_cluster_subtraction(p, task_cpu(p), new_task);
 	}
+
 	migrate_top_tasks_subtraction(p, src_rq);
 
 skip_src_rq_sub:
@@ -1463,6 +1464,7 @@ static void migrate_busy_time_addition(struct task_struct *p, int new_cpu, u64 w
 		if (wts->enqueue_after_migration == 2)
 			migrate_inter_cluster_addition(p, new_cpu, new_task);
 	}
+
 	migrate_top_tasks_addition(p, dest_rq);
 
 	if (wts->enqueue_after_migration == 2) {
@@ -4325,6 +4327,7 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 			rq = cpu_rq(cpu);
 			wrq = &per_cpu(walt_rq, cpu_of(rq));
 
+
 			if (is_migration) {
 				if (wrq->notif_pending) {
 					wrq->notif_pending = false;
@@ -4336,7 +4339,7 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 					wflag |= WALT_CPUFREQ_SHARED_RAIL_BIT;
 			} else {
 				wflag |= WALT_CPUFREQ_ROLLOVER_BIT;
-			}			
+			}
 			if (walt_rotation_enabled ||
 				(should_apply_suh_freq_boost(cluster) && is_suh_max()) ||
 				(walt_trailblazer_tasks(cpu)
@@ -4400,7 +4403,7 @@ static inline void __walt_irq_work_locked(bool is_migration, bool is_asym_migrat
 			trace_sched_ravg_window_change(sched_ravg_window,
 					temp_sched_ravg_window,
 					sched_ravg_window_change_time);
-			sched_ravg_window = temp_sched_ravg_window;		
+			sched_ravg_window = temp_sched_ravg_window;	
 			walt_tunables_fixup();
 		}
 out:
@@ -5116,7 +5119,7 @@ static void android_rvh_enqueue_task(void *unused, struct rq *rq,
 
 	if (!double_enqueue)
 		walt_inc_cumulative_runnable_avg(rq, p);
-	
+
 	if ((flags & ENQUEUE_WAKEUP) && walt_flag_test(p, WALT_TRAILBLAZER_BIT)) {
 		waltgov_run_callback(rq, WALT_CPUFREQ_TRAILBLAZER_BIT);
 	} else if ((flags & ENQUEUE_WAKEUP) && do_pl_notif(rq)) {
@@ -5460,6 +5463,7 @@ static void android_vh_scheduler_tick(void *unused, struct rq *rq)
 	rcu_read_unlock();
 
 	walt_lb_tick(rq);
+
 
 	/* IPC based smart FMAX */
 	cluster = cpu_cluster(cpu);

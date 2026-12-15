@@ -155,15 +155,8 @@ unsigned int sysctl_walt_features;
 unsigned int sysctl_pipeline_force_config;
 unsigned int sysctl_topapp_weight_pct;
 
-
 /* range is [1 .. INT_MAX] */
 static int sysctl_task_read_pid = 1;
-
-// MIUI ADD: Camera_CamSched
-#ifdef CONFIG_MI_CAM_WALT
-int sysctl_sched_freq_cam_cpu02_pressure_enable = 0;
-#endif
-// END Camera_CamSched
 
 static int walt_proc_group_thresholds_handler(const struct ctl_table *table, int write,
 				       void __user *buffer, size_t *lenp,
@@ -2468,19 +2461,6 @@ static struct ctl_table walt_table[] = {
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= SYSCTL_INT_MAX,
 	},
-//MIUI ADD: Camera_CamSched
-#ifdef CONFIG_MI_CAM_WALT
-	{
-		.procname	= "sched_freq_cam_cpu_pressure_enable",
-		.data		= &sysctl_sched_freq_cam_cpu02_pressure_enable,
-		.maxlen		= sizeof(int),
-		.mode		= 0644,
-		.proc_handler	= proc_dointvec_minmax,
-		.extra1		= SYSCTL_ZERO,
-		.extra2		= SYSCTL_ONE,
-	},
-#endif
-//END Camera_CamSched
 	{
 		.procname	= "sched_topapp_weight_pct",
 		.data		= &sysctl_topapp_weight_pct,

@@ -7,14 +7,11 @@
 #include <linux/seq_file.h>
 #include <trace/hooks/sched.h>
 #include <trace/hooks/binder.h>
-#include <trace/hooks/rwsem.h>
-#include <trace/hooks/dtask.h>
 
 #include "walt.h"
 #include "trace.h"
 #include "drivers/android/binder_internal.h"
 #include "drivers/android/binder_trace.h"
-
 
 static void create_freq_to_cost_pd(struct em_perf_domain *pd)
 {
@@ -66,6 +63,8 @@ unsigned int sched_capacity_margin_down[ANDROID_CGROUPS][MAX_CLUSTERS] = {
 			{[0 ... MAX_CLUSTERS-1] = 1205},
 			{[0 ... MAX_CLUSTERS-1] = 1205}
 };
+EXPORT_SYMBOL_GPL(sched_capacity_margin_up);
+EXPORT_SYMBOL_GPL(sched_capacity_margin_down);
 
 static inline bool
 bias_to_this_cpu(struct task_struct *p, int cpu, int start_cpu)
@@ -239,7 +238,6 @@ enum fastpaths {
 	CLUSTER_PACKING_FASTPATH,
 	PIPELINE_FASTPATH,
 	YIELD_FASTPATH,
-
 };
 
 static inline bool is_complex_sibling_idle(int cpu)
@@ -340,6 +338,7 @@ static void walt_find_best_target(struct sched_domain *sd,
 	struct walt_task_struct *wts = (struct walt_task_struct *)android_task_vendor_data(p);
 	int packing_cpu, cpu;
 	unsigned int search_sibling_cluster = 0;
+
 	bool visited_clusters[MAX_CLUSTERS] = {[0 ... (MAX_CLUSTERS-1)] = false};
 
 	/* Find start CPU based on boost value */
@@ -1171,7 +1170,7 @@ static void binder_set_priority_hook(void *data,
 		return;
 
 	if (bndrtrans && bndrtrans->need_reply && current_wts->boost == TASK_BOOST_STRICT_MAX) {
-		bndrtrans->android_vendor_data1 = wts->boost;
+		bndrtrans->android_vendor_data1  = wts->boost;
 		wts->boost = TASK_BOOST_STRICT_MAX;
 	}
 
@@ -1206,9 +1205,8 @@ static void binder_restore_priority_hook(void *data,
 	if (unlikely(walt_disabled))
 		return;
 
-	if (bndrtrans && wts->boost == TASK_BOOST_STRICT_MAX) {
+	if (bndrtrans && wts->boost == TASK_BOOST_STRICT_MAX)
 		wts->boost = bndrtrans->android_vendor_data1;
-	}
 }
 
 /*

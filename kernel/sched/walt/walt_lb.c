@@ -10,6 +10,7 @@
 #include "trace.h"
 #include "sysctl_walt_stats.h"
 
+
 inline unsigned long walt_lb_cpu_util(int cpu)
 {
 	struct walt_rq *wrq = &per_cpu(walt_rq, cpu);
