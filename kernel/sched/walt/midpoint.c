@@ -9,7 +9,7 @@
 #include <linux/delay.h>
 #include <linux/string.h>
 
-#include "drivers/misc/hwid/hwid.h"
+// #include "drivers/misc/hwid/hwid.h"
 
 #define NO_TIMEOUT -1U
 #define MIDPOINT_DEFAULT_QOS_TIMEOUT_MS 10000U
