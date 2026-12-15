@@ -18,7 +18,8 @@
 #include <trace/hooks/mm.h>
 #include <trace/hooks/sched.h>
 #include <trace/events/task.h>
-#include <mm/swap.h>
+//#include <mm/swap.h>
+#include <linux/swap.h>
 #include <linux/file.h>
 
 #include "mi_lb_def.h"
