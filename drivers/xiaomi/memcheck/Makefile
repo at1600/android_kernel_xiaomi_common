@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: GPL-2.0
+obj-y += memcheck_account.o
+obj-y += memcheck_ashmem.o
+obj-y += memcheck_cma.o
+obj-y += memcheck_dma-buf.o
+obj-y += memcheck_fd_fence.o
+obj-y += memcheck_fd_pipe.o
+obj-y += memcheck_fd_socket.o
+obj-y += memcheck_gpumem.o
+obj-y += memcheck_ioctl.o
+obj-y += memcheck_mod.o
+obj-y += memcheck_process_mem.o
+obj-y += memcheck_slab.o
+obj-y += memcheck_vmalloc.o

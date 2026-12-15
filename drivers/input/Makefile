@@ -31,3 +31,6 @@ obj-$(CONFIG_INPUT_KUNIT_TEST)	+= tests/
 obj-$(CONFIG_INPUT_APMPOWER)	+= apm-power.o
 
 obj-$(CONFIG_RMI4_CORE)		+= rmi4/
+
+# Xiaomi fingerprint（依赖 TEE 私有头 tee_client_api.h / teei_fp.h）
+obj-$(CONFIG_FINGERPRINT_MI_FP)	+= fingerprint/
