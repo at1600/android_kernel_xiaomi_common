@@ -45,7 +45,7 @@ sched-walt-y := \
 
 # 条件成员（对应 modules.bzl 的 conditional_srcs）
 sched-walt-$(CONFIG_SCHED_WALT_STATS) += sysctl_walt_stats.o
-sched-walt-$(CONFIG_SCHED_WALT_MIDPOINT) += midpoint.o
+#sched-walt-$(CONFIG_SCHED_WALT_MIDPOINT) += midpoint.o
 
 # WALT debug（preempt/irq 长延迟检测），独立开关，默认不编
 obj-$(CONFIG_SCHED_WALT_DEBUG) += sched-walt-debug.o
