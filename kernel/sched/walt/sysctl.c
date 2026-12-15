@@ -35,12 +35,6 @@ static int max_nr_pipeline = MAX_NR_PIPELINE;
 static unsigned int min_cfs_boost_prio = 99;
 static unsigned int max_cfs_boost_prio = 119;
 
-//MIUI ADD: Task_Attribute_Sched
-/* Callback function pointer for task_attribute.ko cluster packing, NULL when module not loaded */
-miui_cluster_packing_fn __rcu miui_cluster_packing_callback;
-EXPORT_SYMBOL_GPL(miui_cluster_packing_callback);
-//END Task_Attribute_Sched
-
 char *cgroup_names[ANDROID_CGROUPS] = {"", "top-app", "foreground", "background"};
 unsigned int sysctl_sched_topapp_updownmigrate_0[NUM_UPDOWN_SETTINGS];
 unsigned int sysctl_sched_topapp_updownmigrate_1[NUM_UPDOWN_SETTINGS];
@@ -55,9 +49,6 @@ unsigned int sysctl_sched_other_cgroup_updownmigrate_0[NUM_UPDOWN_SETTINGS];
 unsigned int sysctl_sched_other_cgroup_updownmigrate_1[NUM_UPDOWN_SETTINGS];
 unsigned int sysctl_sched_other_cgroup_updownmigrate_2[NUM_UPDOWN_SETTINGS];
 unsigned int use_cgroup_margin;
-// MIUI ADD: Performance_BoostFramework
-EXPORT_SYMBOL_GPL(use_cgroup_margin);
-//END Performance_BoostFramework
 unsigned int sysctl_sched_capacity_margin_up_pct[MAX_MARGIN_LEVELS];
 unsigned int sysctl_sched_capacity_margin_dn_pct[MAX_MARGIN_LEVELS];
 unsigned int sysctl_sched_busy_hyst_enable_cpus;
@@ -71,11 +62,9 @@ unsigned int sysctl_sched_util_busy_hyst_cpu[WALT_NR_CPUS];
 unsigned int sysctl_sched_util_busy_hyst_cpu_util[WALT_NR_CPUS];
 unsigned int sysctl_sched_boost;
 unsigned int sysctl_sched_wake_up_idle[2];
-// MIUI DEL: Performance_BoostFramework
-//unsigned int sysctl_input_boost_ms;
-//unsigned int sysctl_input_boost_freq[WALT_NR_CPUS];
-//unsigned int sysctl_sched_boost_on_input;
-// END Performance_BoostFramework
+unsigned int sysctl_input_boost_ms;
+unsigned int sysctl_input_boost_freq[WALT_NR_CPUS];
+unsigned int sysctl_sched_boost_on_input;
 unsigned int sysctl_sched_early_up[MAX_MARGIN_LEVELS];
 unsigned int sysctl_sched_early_down[MAX_MARGIN_LEVELS];
 
@@ -165,9 +154,6 @@ unsigned int sysctl_single_thread_pipeline;
 unsigned int sysctl_walt_features;
 unsigned int sysctl_pipeline_force_config;
 unsigned int sysctl_topapp_weight_pct;
-// MIUI ADD: Performance_BoostFramework
-unsigned int sysctl_sched_storage_boost_disable;
-//END Performance_BoostFramework
 
 
 /* range is [1 .. INT_MAX] */
@@ -266,7 +252,7 @@ static int walt_lib_name_handler(const struct ctl_table *table, int write,
 	if (ret)
 		goto unlock_mutex;
 
-	/* update count if there is change in library list */
+	/* update count if ther eis change in library list */
 	if (strcmp(old_path, sched_lib_name))
 		lib_update_cnt = (lib_update_cnt + 1) % LIB_UPDATE_CNT_MAX;
 
@@ -344,12 +330,9 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 	unsigned int old_value;
 	unsigned long bitmask;
 	const unsigned long *bitmaskp = &bitmask;
-	cpumask_t tmp;
 	static bool written_once;
 	static DEFINE_MUTEX(mutex);
 	struct ctl_table local_table = *table;
-	struct walt_sched_cluster *cluster;
-	int idx = 0;
 
 	mutex_lock(&mutex);
 
@@ -365,27 +348,8 @@ static int walt_proc_pipeline_cpus_handler(const struct ctl_table *table,
 
 	bitmask = (unsigned long)sysctl_sched_pipeline_cpus;
 	bitmap_copy(sysctl_bitmap, bitmaskp, WALT_NR_CPUS);
-	cpumask_copy(&tmp, to_cpumask(sysctl_bitmap));
-	for_each_sched_cluster(cluster) {
-		if (cpumask_intersects(&cluster->cpus, &tmp)) {
-			if (!idx)
-				pipeline_lower_cluster_id = cluster->id;
-			else
-				pipeline_higher_cluster_id = cluster->id;
-			idx++;
-		}
-	}
-	/* Pipeline is confined within two clusters only */
-	if (idx > 2) {
-		sysctl_sched_pipeline_cpus = old_value;
-		ret = -EINVAL;
-		goto unlock;
-	}
+	cpumask_copy(&cpus_for_pipeline, to_cpumask(sysctl_bitmap));
 
-	if (idx == 1)
-		single_cluster_pipeline = true;
-
-	cpumask_copy(&cpus_for_pipeline, &tmp);
 	written_once = true;
 unlock:
 	mutex_unlock(&mutex);
@@ -799,7 +763,7 @@ int sched_updown_migrate_handler(const struct ctl_table *table, int write,
 
 	/* check if valid pct values are passed in */
 	for (i = 0; i < cap_margin_levels; i++) {
-		if (val[i] <= 0) {
+		if (val[i] <= 0 || val[i] > 100) {
 			ret = -EINVAL;
 			goto unlock_mutex;
 		}
@@ -871,7 +835,7 @@ int sched_cgroup_updown_migrate_handler(const struct ctl_table *table, int write
 
 	/* check if valid pct values are passed in */
 	for (i = 0; i < NUM_UPDOWN_SETTINGS; i++) {
-		if (val[i] <= 0) {
+		if (val[i] <= 0 || val[i] > 100) {
 			ret = -EINVAL;
 			goto unlock_mutex;
 		}
@@ -1286,6 +1250,30 @@ unlock_mutex:
 	mutex_unlock(&load_sync_mutex);
 	return ret;
 }
+//MIUI ADD: Task_Attribute_Sched
+static int sys_miui_power_enhance_handler(const struct ctl_table *table, int write,
+					       void __user *buffer, size_t *lenp,
+					       loff_t *ppos)
+{
+	int ret=-EACCES;;
+	ret = proc_douintvec_minmax(table, write, buffer, lenp, ppos);
+	if (ret	|| !write)
+		goto unlock_mutex;
+
+	if(miui_power_enhance_feat(MIUI_POWER_ENHANCE_CPU_BUSY_THRES))
+	{
+		miui_corectl_cpu_busy(1,70);
+		miui_corectl_cpu_busy(0,40);
+	}
+	else
+	{
+		miui_corectl_cpu_busy(1,60);
+		miui_corectl_cpu_busy(0,30);
+	}
+unlock_mutex:
+	return ret;
+}
+//END Task_Attribute_Sched
 
 #endif /* CONFIG_PROC_SYSCTL */
 
@@ -1733,73 +1721,35 @@ static struct ctl_table smart_freq_cluster3[] = {
 	},
 };
 
-// MIUI MOD: Performance_BoostFramework
 static struct ctl_table input_boost_sysctls[] = {
 	{
-		.procname       = "input_touch_boost_freq",
-		.data           = (int *) TYPE_TOUCH_FREQ,
-		.maxlen         = sizeof(unsigned int) * WALT_NR_CPUS,
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
+		.procname	= "input_boost_ms",
+		.data		= &sysctl_input_boost_ms,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= &one_hundred_thousand,
 	},
 	{
-		.procname       = "input_touch_boost_sched_boost",
-		.data           = (int *) TYPE_TOUCH_SCHED_BOOST,
-		.maxlen         = sizeof(unsigned int),
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
+		.procname	= "input_boost_freq",
+		.data		= &sysctl_input_boost_freq,
+		.maxlen		= sizeof(unsigned int) * 8,
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
 	},
 	{
-		.procname       = "input_touch_boost_ms",
-		.data           = (int *) TYPE_TOUCH_BOOST_MS,
-		.maxlen         = sizeof(unsigned int),
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
-	},
-	{
-		.procname       = "input_powerkey_boost_freq",
-		.data           = (int *) TYPE_POWERKEY_FREQ,
-		.maxlen         = sizeof(unsigned int) * WALT_NR_CPUS,
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
-	},
-	{
-		.procname       = "input_powerkey_boost_sched_boost",
-		.data           = (int *) TYPE_POWERKEY_SCHED_BOOST,
-		.maxlen         = sizeof(unsigned int),
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
-	},
-	{
-		.procname       = "input_powerkey_boost_ms",
-		.data           = (int *) TYPE_POWERKEY_BOOST_MS,
-		.maxlen         = sizeof(unsigned int),
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
-	},
-	{
-		.procname       = "input_volkey_boost_freq",
-		.data           = (int *) TYPE_VOLKEY_FREQ,
-		.maxlen         = sizeof(unsigned int) * WALT_NR_CPUS,
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
-	},
-	{
-		.procname       = "input_volkey_boost_sched_boost",
-		.data           = (int *) TYPE_VOLKEY_SCHED_BOOST,
-		.maxlen         = sizeof(unsigned int),
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
-	},
-	{
-		.procname       = "input_volkey_boost_ms",
-		.data           = (int *) TYPE_VOLKEY_BOOST_MS,
-		.maxlen         = sizeof(unsigned int),
-		.mode           = 0644,
-		.proc_handler   = input_boost_fill_boost_params,
+		.procname	= "sched_boost_on_input",
+		.data		= &sysctl_sched_boost_on_input,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= proc_dointvec_minmax,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
 	},
 };
-// END Performance_BoostFramework
 
 static struct ctl_table walt_table[] = {
 	{
@@ -2294,6 +2244,17 @@ static struct ctl_table walt_table[] = {
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= &max_nr_pipeline,
 	},
+//MIUI ADD: Task_Attribute_Sched
+    {
+		.procname	= "sys_miui_power_enhance",
+		.data		= &miui_power_enhance,
+		.maxlen		= sizeof(unsigned int),
+		.mode		= 0644,
+		.proc_handler	= sys_miui_power_enhance_handler,
+		.extra1		= SYSCTL_ZERO,
+		.extra2		= SYSCTL_INT_MAX,
+    },
+//END Task_Attribute_Sched
 	{
 		.procname	= "sched_sbt_enable",
 		.data		= &sysctl_sched_sbt_enable,
@@ -2529,17 +2490,6 @@ static struct ctl_table walt_table[] = {
 		.extra1		= SYSCTL_ZERO,
 		.extra2		= SYSCTL_INT_MAX,
 	},
-// MIUI ADD: Performance_BoostFramework
-	{
-		.procname	= "sched_storage_boost_disable",
-		.data		= &sysctl_sched_storage_boost_disable,
-		.maxlen		= sizeof(unsigned int),
-		.mode		= 0644,
-		.proc_handler	= proc_douintvec_minmax,
-		.extra1		= SYSCTL_ZERO,
-		.extra2		= SYSCTL_INT_MAX,
-	},
-// END Performance_BoostFramework
 };
 
 void walt_register_sysctl(void)
