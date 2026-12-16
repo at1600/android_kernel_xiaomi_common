@@ -822,6 +822,3 @@ obj-$(CONFIG_SND_SOC_LPASS_TX_MACRO)	+= snd-soc-lpass-tx-macro.o
 
 # Mux
 obj-$(CONFIG_SND_SOC_SIMPLE_MUX)	+= snd-soc-simple-mux.o
-
-# Xiaomi cs40l26（触觉 haptic 依赖的音圈马达 codec 核心）
-obj-y				+= cs40l26.o

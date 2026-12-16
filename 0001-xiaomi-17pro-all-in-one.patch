@@ -36,6 +36,38 @@ index 0000000..3d10c97
 @@ -0,0 +1,2 @@
 +# SPDX-License-Identifier: GPL-2.0
 +obj-y += mi_fp/
+diff --git a/drivers/input/fingerprint/mi_fp/BUILD.bazel b/drivers/input/fingerprint/mi_fp/BUILD.bazel
+new file mode 100644
+index 0000000..7b0fb27
+--- /dev/null
++++ b/drivers/input/fingerprint/mi_fp/BUILD.bazel
+@@ -0,0 +1,25 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/input/fingerprint/mi_fp",
++        out = "mi_fp.ko",
++        config = "CONFIG_FINGERPRINT_MI_FP",
++        srcs = [
++            # do not sort
++            "drivers/input/fingerprint/mi_fp/fp_driver.c",
++            "drivers/input/fingerprint/mi_fp/fp_platform.c",
++            "drivers/input/fingerprint/mi_fp/fp_netlink.c",
++            "drivers/input/fingerprint/mi_fp/fp_input.c",
++            "drivers/input/fingerprint/mi_fp/fp_driver.h",
++            "drivers/input/fingerprint/mi_fp/fp_ultra.h",
++        ],
++        deps = [
++            # do not sort
++            "drivers/soc/qcom/panel_event_notifier",
++        ],
++    )
+\ No newline at end of file
 diff --git a/drivers/input/fingerprint/mi_fp/Kconfig b/drivers/input/fingerprint/mi_fp/Kconfig
 new file mode 100644
 index 0000000..b02e104
@@ -2845,6 +2877,52 @@ index 4f7f736..f1cae3a 100644
 +obj-y				+= cs40l26_haptic/
 +# qcom-hv-haptics 依赖私有 drivers/misc/hwid/hwid.h
 +obj-$(CONFIG_INPUT_QCOM_HV_HAPTICS)	+= qcom-hv-haptics.o
+diff --git a/drivers/input/misc/cs40l26_haptic/BUILD.bazel b/drivers/input/misc/cs40l26_haptic/BUILD.bazel
+new file mode 100644
+index 0000000..10151e6
+--- /dev/null
++++ b/drivers/input/misc/cs40l26_haptic/BUILD.bazel
+@@ -0,0 +1,40 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/input/misc/cs40l26_haptic/cs40l26-core",
++        out = "cs40l26-core.ko",
++        config = "CONFIG_INPUT_CS40L26",
++        srcs = [
++            # do not sort
++            "drivers/input/misc/cs40l26_haptic/cs40l26.c",
++            "drivers/input/misc/cs40l26_haptic/cs40l26-debugfs.c",
++            "drivers/input/misc/cs40l26_haptic/cs40l26-sysfs.c",
++            "drivers/input/misc/cs40l26_haptic/cs40l26-tables.c",
++            "include/linux/mfd/cs40l26.h",
++        ],
++        deps = [
++            # do not sort
++            "drivers/firmware/cirrus/cl_dsp-core",
++        ],
++    )
++
++    registry.register(
++        name = "drivers/input/misc/cs40l26_haptic/cs40l26-i2c",
++        out = "cs40l26-i2c.ko",
++        config = "CONFIG_INPUT_CS40L26_I2C",
++        srcs = [
++            # do not sort
++            "drivers/input/misc/cs40l26_haptic/cs40l26-i2c.c",
++            "include/linux/mfd/cs40l26.h",
++        ],
++        deps = [
++            # do not sort
++            "drivers/input/misc/cs40l26_haptic/cs40l26-core",
++            "drivers/firmware/cirrus/cl_dsp-core",
++        ],
++    )
 diff --git a/drivers/input/misc/cs40l26_haptic/Kconfig b/drivers/input/misc/cs40l26_haptic/Kconfig
 new file mode 100644
 index 0000000..8bf6457
@@ -21374,6 +21452,29 @@ index a43fcbe..84f7d54 100644
 +# Xiaomi iorap2 / dio dma mapper
 +obj-y				+= iorap2/
 +obj-y				+= dio_dma_mapper/
+diff --git a/drivers/misc/dio_dma_mapper/BUILD.bazel b/drivers/misc/dio_dma_mapper/BUILD.bazel
+new file mode 100644
+index 0000000..fa57ffe
+--- /dev/null
++++ b/drivers/misc/dio_dma_mapper/BUILD.bazel
+@@ -0,0 +1,17 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/misc/dio_dma_mapper",
++        out = "dio_dma_mapper.ko",
++        config = "CONFIG_DEVICE_MODULES_DIO_DMABUF_MAPPER",
++        srcs = [
++            # do not sort
++            "drivers/misc/dio_dma_mapper/dio_dma_mapper.c",
++        ],
++
++    )
 diff --git a/drivers/misc/dio_dma_mapper/Kconfig b/drivers/misc/dio_dma_mapper/Kconfig
 new file mode 100644
 index 0000000..556036c
@@ -28028,6 +28129,27 @@ index 0000000..d198e9a
 +
 +module_i2c_driver(hl7603_regulator_driver);
 +MODULE_LICENSE("GPL v2");
+diff --git a/drivers/powerinsight/BUILD.bazel b/drivers/powerinsight/BUILD.bazel
+new file mode 100644
+index 0000000..291952d
+--- /dev/null
++++ b/drivers/powerinsight/BUILD.bazel
+@@ -0,0 +1,14 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++load(":drivers/powerinsight/gpu_stats/modules.bzl", register_gpu_stats= "register_modules")
++load(":drivers/powerinsight/gpu_freq_stats/modules.bzl", register_gpu_freq_stats = "register_modules")
++load(":drivers/powerinsight/common/modules.bzl", register_common = "register_modules")
++
++def register_modules(registry):
++    register_gpu_stats(registry)
++    register_gpu_freq_stats(registry)
++    register_common(registry)
+\ No newline at end of file
 diff --git a/drivers/powerinsight/Kconfig b/drivers/powerinsight/Kconfig
 new file mode 100644
 index 0000000..46cf142
@@ -28037,6 +28159,41 @@ index 0000000..46cf142
 +source "$(KCONFIG_EXT_PREFIX)drivers/powerinsight/gpu_stats/Kconfig"
 +source "$(KCONFIG_EXT_PREFIX)drivers/powerinsight/gpu_freq_stats/Kconfig"
 +source "$(KCONFIG_EXT_PREFIX)drivers/powerinsight/common/Kconfig"
+diff --git a/drivers/powerinsight/common/BUILD.bazel b/drivers/powerinsight/common/BUILD.bazel
+new file mode 100644
+index 0000000..9037389
+--- /dev/null
++++ b/drivers/powerinsight/common/BUILD.bazel
+@@ -0,0 +1,29 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/powerinsight/common",
++        out = "common.ko",
++        config = "CONFIG_POWERINSIGHT",
++        srcs = [
++            # do not sort
++            "drivers/powerinsight/common/powerinsight_cpu_stats.c",
++            "drivers/powerinsight/common/powerinsight_cpu_stats.h",
++            "drivers/powerinsight/common/powerinsight_gpu_stats.c",
++            "drivers/powerinsight/common/powerinsight_gpu_stats.h",
++            "drivers/powerinsight/common/powerinsight_gpu.h",
++            "drivers/powerinsight/common/powerinsight_ioctl.h",
++            "drivers/powerinsight/common/powerinsight_plat.h",
++            "drivers/powerinsight/common/utils/powerinsight_utils.c",
++            "drivers/powerinsight/common/utils/powerinsight_utils.h",
++            "drivers/powerinsight/common/utils/powerinsight_hashtable.c",
++            "drivers/powerinsight/common/utils/powerinsight_hashtable.h",
++            "drivers/powerinsight/common/cpu_stats/powerinsight_cpu_stats_common.h",
++            "drivers/powerinsight/common/cpu_stats/powerinsight_proc_decompose.c",
++            "drivers/powerinsight/common/powerinsight.c",
++        ],
++    )
 diff --git a/drivers/powerinsight/common/Kconfig b/drivers/powerinsight/common/Kconfig
 new file mode 100644
 index 0000000..93182bc
@@ -30082,6 +30239,39 @@ index 0000000..e450724
 +}
 +
 +#endif // POWERINSIGHT_UTILS_H
+diff --git a/drivers/powerinsight/gpu_freq_stats/BUILD.bazel b/drivers/powerinsight/gpu_freq_stats/BUILD.bazel
+new file mode 100644
+index 0000000..7ccb414
+--- /dev/null
++++ b/drivers/powerinsight/gpu_freq_stats/BUILD.bazel
+@@ -0,0 +1,27 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/powerinsight/gpu_freq_stats",
++        out = "gpu_freq_stats.ko",
++        config = "CONFIG_POWERINSIGHT_GPU_FREQ_STATS",
++        srcs = [
++            # do not sort
++            "drivers/powerinsight/gpu_freq_stats/gpu_freq_stats.c",
++            "drivers/powerinsight/gpu_freq_stats/powerinsight_gpu_freq.c",
++            "drivers/powerinsight/gpu_freq_stats/powerinsight_gpu_freq.h",
++            "drivers/powerinsight/common/powerinsight_plat.h",
++            "drivers/powerinsight/common/powerinsight_gpu.h",
++            "drivers/powerinsight/gpu_stats/gpu_stats.h",
++            "drivers/powerinsight/common/powerinsight_gpu_stats.h",
++        ],
++        deps = [
++            # do not sort
++            "drivers/powerinsight/common",
++            "drivers/powerinsight/gpu_stats",
++        ],
++    )
 diff --git a/drivers/powerinsight/gpu_freq_stats/Kconfig b/drivers/powerinsight/gpu_freq_stats/Kconfig
 new file mode 100644
 index 0000000..5773fbc
@@ -30248,6 +30438,29 @@ index 0000000..1dde1fc
 +void powerinsight_gpu_freq_stats_exit(void);
 +
 +#endif // POWERINSIGHT_GPU_FREQ_H
+diff --git a/drivers/powerinsight/gpu_stats/BUILD.bazel b/drivers/powerinsight/gpu_stats/BUILD.bazel
+new file mode 100644
+index 0000000..1f79970
+--- /dev/null
++++ b/drivers/powerinsight/gpu_stats/BUILD.bazel
+@@ -0,0 +1,17 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/powerinsight/gpu_stats",
++        out = "gpu_stats.ko",
++        config = "CONFIG_POWERINSIGHT_GPU_OPP",
++        srcs = [
++            # do not sort
++            "drivers/powerinsight/gpu_stats/gpu_stats.c",
++            "drivers/powerinsight/gpu_stats/gpu_stats.h",
++        ],
++    )
 diff --git a/drivers/powerinsight/gpu_stats/Kconfig b/drivers/powerinsight/gpu_stats/Kconfig
 new file mode 100644
 index 0000000..d9f35b8
@@ -31954,6 +32167,44 @@ index 0000000..6012c96
 +MODULE_AUTHOR("zhanghanghang@xiaomi.com");
 +MODULE_DESCRIPTION("Driver for mi t2 jtag GPIO control");
 +MODULE_LICENSE("GPL v2");
+diff --git a/drivers/rsmc/BUILD.bazel b/drivers/rsmc/BUILD.bazel
+new file mode 100644
+index 0000000..4a8b3c0
+--- /dev/null
++++ b/drivers/rsmc/BUILD.bazel
+@@ -0,0 +1,32 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/rsmc/xiaomi_rsmc",
++        out = "xiaomi_rsmc.ko",
++        config = "CONFIG_CETC_RSMC",
++        srcs = [
++            "drivers/rsmc/rsmc_chiptype_select.c",
++            "drivers/rsmc/x801/rsmc_device_x801.c",
++            "drivers/rsmc/x801/rsmc_msg_loop_x801.c",
++            "drivers/rsmc/x801/rsmc_spi_x801.c",
++            "drivers/rsmc/x801/rsmc_start_x801.c",
++            "drivers/rsmc/x801/rsmc_stdlib_s.c",
++        ],
++        hdrs = [
++            "drivers/rsmc/module_type.h",
++            "drivers/rsmc/x801/rsmc_device_x801.h",
++            "drivers/rsmc/x801/rsmc_msg_loop_x801.h",
++            "drivers/rsmc/x801/rsmc_spi_x801.h",
++            "drivers/rsmc/x801/rsmc_start_x801.h",
++            "drivers/rsmc/x801/rsmc_stdlib_s.h",
++        ],
++        deps = [
++            # do not sort
++            "drivers/pinctrl/qcom/pinctrl-msm",
++        ],
++    )
 diff --git a/drivers/rsmc/Kconfig b/drivers/rsmc/Kconfig
 new file mode 100644
 index 0000000..f507372
@@ -37074,6 +37325,42 @@ index 0000000..8c7cdcf
 +#endif /* CONFIG_QCOM_DEBUG_SYMBOL */
 +
 +#endif
+diff --git a/drivers/stmvl53l5/BUILD.bazel b/drivers/stmvl53l5/BUILD.bazel
+new file mode 100644
+index 0000000..31a68c0
+--- /dev/null
++++ b/drivers/stmvl53l5/BUILD.bazel
+@@ -0,0 +1,29 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/stmvl53l5/stmvl53l5",
++        out = "stmvl53l5.ko",
++        config = "CONFIG_STMVL53L5",
++        srcs = [
++            # do not sort
++            "drivers/stmvl53l5/stmvl53l5_error_codes.h",
++            "drivers/stmvl53l5/stmvl53l5_ioctl_defs.h",
++            "drivers/stmvl53l5/stmvl53l5_load_firmware.c",
++            "drivers/stmvl53l5/stmvl53l5_load_firmware.h",
++            "drivers/stmvl53l5/stmvl53l5_logging.h",
++            "drivers/stmvl53l5/stmvl53l5_module_dev.h",
++            "drivers/stmvl53l5/stmvl53l5_module.c",
++            "drivers/stmvl53l5/stmvl53l5_platform.c",
++            "drivers/stmvl53l5/stmvl53l5_platform.h",
++            "drivers/stmvl53l5/stmvl53l5_power.c",
++            "drivers/stmvl53l5/stmvl53l5_power.h",
++            "drivers/stmvl53l5/stmvl53l5_register_utils.c",
++            "drivers/stmvl53l5/stmvl53l5_register_utils.h",
++            "drivers/stmvl53l5/stmvl53l5_version.h",
++        ],
++    )
+\ No newline at end of file
 diff --git a/drivers/stmvl53l5/Kconfig b/drivers/stmvl53l5/Kconfig
 new file mode 100644
 index 0000000..96c6e06
@@ -42771,6 +43058,42 @@ index 0000000..9a26b3c
 +module_platform_driver(msm_m31_eusb2_phy_driver);
 +MODULE_DESCRIPTION("MSM USB M31 eUSB2 PHY driver");
 +MODULE_LICENSE("GPL");
+diff --git a/drivers/usb/redriver/BUILD.bazel b/drivers/usb/redriver/BUILD.bazel
+new file mode 100644
+index 0000000..32bd1fd
+--- /dev/null
++++ b/drivers/usb/redriver/BUILD.bazel
+@@ -0,0 +1,30 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/usb/redriver/nb7vpq904m",
++        out = "nb7vpq904m.ko",
++        config = "CONFIG_USB_REDRIVER_NB7VPQ904M",
++        srcs = [
++            # do not sort
++            "drivers/usb/redriver/nb7vpq904m.c",
++        ],
++        deps = [
++            # do not sort
++            "drivers/usb/redriver/redriver",
++        ],
++    )
++
++    registry.register(
++        name = "drivers/usb/redriver/redriver",
++        out = "redriver.ko",
++        config = "CONFIG_USB_REDRIVER",
++        srcs = [
++            # do not sort
++            "drivers/usb/redriver/redriver.c",
++        ],
++    )
 diff --git a/drivers/usb/redriver/Kconfig b/drivers/usb/redriver/Kconfig
 new file mode 100644
 index 0000000..7832439
@@ -44051,6 +44374,44 @@ index 0000000..41d13c8
 +
 +MODULE_LICENSE("GPL");
 +MODULE_DESCRIPTION("USB Super Speed (Plus) redriver core module");
+diff --git a/drivers/usb/repeater/BUILD.bazel b/drivers/usb/repeater/BUILD.bazel
+new file mode 100644
+index 0000000..5443f71
+--- /dev/null
++++ b/drivers/usb/repeater/BUILD.bazel
+@@ -0,0 +1,32 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/usb/repeater/repeater",
++        out = "repeater.ko",
++        config = "CONFIG_USB_REPEATER",
++        srcs = [
++            # do not sort
++            "drivers/usb/repeater/repeater.c",
++        ],
++    )
++
++    registry.register(
++        name = "drivers/usb/repeater/repeater-qti-pmic-eusb2",
++        out = "repeater-qti-pmic-eusb2.ko",
++        config = "CONFIG_QTI_PMIC_EUSB2_REPEATER",
++        srcs = [
++            # do not sort
++            "drivers/usb/repeater/repeater-qti-pmic-eusb2.c",
++            "drivers/misc/hwid/hwid.h",
++        ],
++        deps = [
++            # do not sort
++            "drivers/usb/repeater/repeater",
++            "drivers/misc/hwid",
++        ],
++    )
 diff --git a/drivers/usb/repeater/Kconfig b/drivers/usb/repeater/Kconfig
 new file mode 100644
 index 0000000..c1b8ce6
@@ -45127,6 +45488,37 @@ index 94a6138..1b0eddf 100644
 +# mi_kernel_monitor：源码硬编码 6.6 树布局（kernel-6.6/mm/internal.h 等），
 +# 6.12 下要先改 include 路径 + 结构体适配，默认不编
 +obj-$(CONFIG_MI_KERNEL_MONITOR)	+= mi_kernel_monitor/
+diff --git a/drivers/xiaomi/bootmonitor/BUILD.bazel b/drivers/xiaomi/bootmonitor/BUILD.bazel
+new file mode 100644
+index 0000000..a7147b3
+--- /dev/null
++++ b/drivers/xiaomi/bootmonitor/BUILD.bazel
+@@ -0,0 +1,25 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/xiaomi/bootmonitor",
++        out = "bootmonitor.ko",
++        config = "CONFIG_MI_BOOT_MONITOR",
++        srcs = [
++            # do not sort
++            "drivers/xiaomi/bootmonitor/bm_device.c",
++            "drivers/xiaomi/bootmonitor/bm_netlink.c",
++            "drivers/xiaomi/bootmonitor/boot_fail.h",
++            "drivers/xiaomi/bootmonitor/boot_monitor.c",
++            "drivers/xiaomi/bootmonitor/boot_monitor.h",
++            "drivers/xiaomi/boottime/boottime.h",
++        ],
++        deps = [
++            "drivers/xiaomi/swinfo",
++            "drivers/xiaomi/boottime",
++        ],
++    )
 diff --git a/drivers/xiaomi/bootmonitor/Kconfig b/drivers/xiaomi/bootmonitor/Kconfig
 new file mode 100644
 index 0000000..fcd9e8b
@@ -46552,6 +46944,29 @@ index 0000000..3e0483a
 +};
 +
 +#endif
+diff --git a/drivers/xiaomi/boottime/BUILD.bazel b/drivers/xiaomi/boottime/BUILD.bazel
+new file mode 100644
+index 0000000..73755b5
+--- /dev/null
++++ b/drivers/xiaomi/boottime/BUILD.bazel
+@@ -0,0 +1,17 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/xiaomi/boottime",
++        out = "boottime.ko",
++        config = "CONFIG_MI_BOOT_TIME",
++        srcs = [
++            # do not sort
++            "drivers/xiaomi/boottime/boottime.c",
++            "drivers/xiaomi/boottime/boottime.h",
++        ],
++    )
 diff --git a/drivers/xiaomi/boottime/Kconfig b/drivers/xiaomi/boottime/Kconfig
 new file mode 100644
 index 0000000..b461b93
@@ -48855,6 +49270,102 @@ index 0000000..c0a9df4
 +
 +MODULE_LICENSE("GPL v2");
 +
+diff --git a/drivers/xiaomi/memcheck/BUILD.bazel b/drivers/xiaomi/memcheck/BUILD.bazel
+new file mode 100644
+index 0000000..eb50d75
+--- /dev/null
++++ b/drivers/xiaomi/memcheck/BUILD.bazel
+@@ -0,0 +1,90 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/xiaomi/memcheck/mi_memcheck",
++        out = "mi_memcheck.ko",
++        config = "CONFIG_MI_MEMCHECK",
++        srcs = [
++            # do not sort
++            "drivers/xiaomi/memcheck/memcheck_mod.c",
++            "drivers/xiaomi/memcheck/memcheck_account.c",
++            "drivers/xiaomi/memcheck/memcheck_account.h",
++            "drivers/soc/qcom/debug_symbol.h",
++            "drivers/xiaomi/hypsys_netlink/hypsys_netlink.h",
++            "drivers/xiaomi/memcheck/memcheck_ioctl.c",
++            "drivers/xiaomi/memcheck/memcheck_ioctl.h",
++        ],
++        conditional_srcs = {
++            "CONFIG_MI_MEMCHECK_PROCESS_MEM": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_process_mem.c",
++                    "drivers/xiaomi/memcheck/memcheck_process_mem.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_ASHMEM": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_ashmem.c",
++                    "drivers/xiaomi/memcheck/memcheck_ashmem.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_CMA": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_cma.c",
++                    "drivers/xiaomi/memcheck/memcheck_cma.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_FD_FENCE": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_fd_fence.c",
++                    "drivers/xiaomi/memcheck/memcheck_fd_fence.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_FD_PIPE": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_fd_pipe.c",
++                    "drivers/xiaomi/memcheck/memcheck_fd_pipe.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_FD_SOCKET": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_fd_socket.c",
++                    "drivers/xiaomi/memcheck/memcheck_fd_socket.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_DMABUF": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_dma-buf.c",
++                    "drivers/xiaomi/memcheck/memcheck_dma-buf.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_GPUMEM": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_gpumem.c",
++                    "drivers/xiaomi/memcheck/memcheck_gpumem.h",
++                    "include/linux/msm_sysstats.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_SLAB": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_slab.c",
++                    "drivers/xiaomi/memcheck/memcheck_slab.h",
++                ],
++            },
++            "CONFIG_MI_MEMCHECK_VMALLOC": {
++                 True: [
++                    "drivers/xiaomi/memcheck/memcheck_vmalloc.c",
++                    "drivers/xiaomi/memcheck/memcheck_vmalloc.h",
++                ],
++            },
++        },
++        deps = [
++            "drivers/soc/qcom/debug_symbol",
++            "kernel/msm_sysstats",
++            "drivers/xiaomi/hypsys_netlink/hypsys_netlink",
++        ],
++    )
 diff --git a/drivers/xiaomi/memcheck/Kconfig b/drivers/xiaomi/memcheck/Kconfig
 new file mode 100644
 index 0000000..8662403
@@ -51645,6 +52156,96 @@ index 0000000..79a2870
 +int memcheck_vmalloc_createfs(struct proc_dir_entry *parent);
 +
 +#endif // MEMCHECK_VMALLOC_H
+diff --git a/drivers/xiaomi/mi_kernel_monitor/BUILD.bazel b/drivers/xiaomi/mi_kernel_monitor/BUILD.bazel
+new file mode 100644
+index 0000000..4a2a186
+--- /dev/null
++++ b/drivers/xiaomi/mi_kernel_monitor/BUILD.bazel
+@@ -0,0 +1,84 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/xiaomi/mi_kernel_monitor",
++        includes = [
++            "drivers/xiaomi",
++            "drivers/xiaomi/mi_kernel_monitor",
++            "drivers/xiaomi/mi_kernel_monitor/kernel",
++            "drivers/xiaomi/mi_kernel_monitor/mm",
++            "drivers/xiaomi/mi_kernel_monitor/sched",
++            "drivers/xiaomi/mi_kernel_monitor/irq",
++            "drivers/xiaomi/mi_kernel_monitor/pub",
++            "drivers/xiaomi/mi_kernel_monitor/locking",
++            "drivers/xiaomi/mi_kernel_monitor/binder",
++            "drivers/xiaomi/mi_kernel_monitor/test",
++        ],
++        out = "mi_kernel_monitor.ko",
++        config = "CONFIG_MI_KERNEL_MONITOR",
++        srcs = [
++            "drivers/xiaomi/mi_kernel_monitor/entry.c",
++            "drivers/xiaomi/mi_kernel_monitor/mm_tree.c",
++            "drivers/xiaomi/mi_kernel_monitor/stack.c",
++            "drivers/xiaomi/mi_kernel_monitor/symbol.c",
++            "drivers/xiaomi/mi_kernel_monitor/misc.c",
++
++            "drivers/xiaomi/mi_kernel_monitor/kernel/kern_entry.c",
++            "drivers/xiaomi/mi_kernel_monitor/kernel/sys_cost.c",
++            "drivers/xiaomi/mi_kernel_monitor/kernel/sys_delay.c",
++
++            "drivers/xiaomi/mi_kernel_monitor/locking/locking_main.c",
++            "drivers/xiaomi/mi_kernel_monitor/locking/holdlock.c",
++            "drivers/xiaomi/mi_kernel_monitor/locking/holdlock_proc.c",
++            "drivers/xiaomi/mi_kernel_monitor/locking/waitlock.c",
++            "drivers/xiaomi/mi_kernel_monitor/locking/waitlock_sort.c",
++
++            "drivers/xiaomi/mi_kernel_monitor/sched/sched.c",
++            "drivers/xiaomi/mi_kernel_monitor/sched/preemptoff.c",
++            "drivers/xiaomi/mi_kernel_monitor/sched/rt_delay.c",
++            "drivers/xiaomi/mi_kernel_monitor/sched/cpu_util.c",
++            "drivers/xiaomi/mi_kernel_monitor/sched/wait.c",
++
++            ##"drivers/xiaomi/mi_kernel_monitor/irq/irq_stats.c",
++            "drivers/xiaomi/mi_kernel_monitor/irq/irq_trace.c",
++            "drivers/xiaomi/mi_kernel_monitor/irq/irqoff.c",
++
++            "drivers/xiaomi/mi_kernel_monitor/pub/trace_point.c",
++            "drivers/xiaomi/mi_kernel_monitor/pub/kprobe.c",
++            "drivers/xiaomi/mi_kernel_monitor/pub/stack.c",
++            "drivers/xiaomi/mi_kernel_monitor/pub/symbol.c",
++
++            "drivers/xiaomi/mi_kernel_monitor/mm/mem.c",
++            "drivers/xiaomi/mi_kernel_monitor/binder/binder.c", 
++            "drivers/xiaomi/mi_kernel_monitor/test/test.c",
++
++            "drivers/xiaomi/mi_kernel_monitor/internal.h",
++            "drivers/xiaomi/mi_kernel_monitor/symbol.h",
++            "drivers/xiaomi/mi_kernel_monitor/pub/symbol.h",
++            "drivers/xiaomi/mi_kernel_monitor/pub/trace_file.h",
++            "drivers/xiaomi/mi_kernel_monitor/pub/trace_point.h",
++            "drivers/xiaomi/mi_kernel_monitor/pub/stack.h",
++            "drivers/xiaomi/mi_kernel_monitor/pub/proc_internal.h",
++            "drivers/xiaomi/mi_kernel_monitor/pub/kprobe.h",
++            "drivers/xiaomi/mi_kernel_monitor/sched/cpu_util.h",
++            "drivers/xiaomi/mi_kernel_monitor/sched/wait_base.h",
++            "drivers/xiaomi/mi_kernel_monitor/locking/waitlock.h",
++            "drivers/xiaomi/mi_kernel_monitor/locking/holdlock.h",
++            "drivers/xiaomi/mi_kernel_monitor/locking/locking_main.h",
++            "drivers/xiaomi/mi_kernel_monitor/mm_tree.h",
++            "drivers/xiaomi/mi_kernel_monitor/kernel/kern_internal.h",
++            "drivers/xiaomi/mi_kernel_monitor/uapi/irq_stats.h",
++            "drivers/xiaomi/mi_kernel_monitor/uapi/irq_trace.h",
++            "drivers/xiaomi/mi_kernel_monitor/uapi/kernelmonitor.h",
++            "drivers/xiaomi/mi_kernel_monitor/uapi/mutex_monitor.h",
++            "drivers/xiaomi/mi_kernel_monitor/uapi/pmu.h",
++            "drivers/xiaomi/mi_kernel_monitor/uapi/rw_sem.h",
++            "drivers/xiaomi/mi_kernel_monitor/uapi/sys_cost.h",
++            "drivers/xiaomi/mi_kernel_monitor/uapi/sys_delay.h",
++        ],
++    )
 diff --git a/drivers/xiaomi/mi_kernel_monitor/Kconfig b/drivers/xiaomi/mi_kernel_monitor/Kconfig
 new file mode 100644
 index 0000000..6a73480
@@ -65788,6 +66389,33 @@ index 0000000..80ef729
 +};
 +
 +#endif /* _MI_WQ_DYNAMIC_PRIORITY_H_ */
+diff --git a/drivers/xiaomi/mtdoops/BUILD.bazel b/drivers/xiaomi/mtdoops/BUILD.bazel
+new file mode 100644
+index 0000000..964c143
+--- /dev/null
++++ b/drivers/xiaomi/mtdoops/BUILD.bazel
+@@ -0,0 +1,21 @@
++# BUILD.bazel —— 由上游 modules.bzl 更名而来（Kleaf 标准命名）。
++#
++# 内容保持小米 Kleaf 的 register_modules(registry) 形式，原样保留以便对照；
++# 这不是标准 Bazel 规则，需要 build/kernel 的 registry 加载才会生效。
++# Kbuild（make）构建不读取本文件，对本仓库的 make 无影响。
++
++def register_modules(registry):
++    registry.register(
++        name = "drivers/xiaomi/mtdoops",
++        out = "mtdoops.ko",
++        config = "CONFIG_MI_MTDOOPS",
++        srcs = [
++            # do not sort
++            "drivers/xiaomi/mtdoops/mtdoops.c",
++            "drivers/xiaomi/mtdoops/mtdoops.h",
++        ],
++        deps = [
++            "drivers/xiaomi/swinfo",
++            "drivers/input/misc/pm8941-pwrkey",
++        ],
++    )
 diff --git a/drivers/xiaomi/mtdoops/Kconfig b/drivers/xiaomi/mtdoops/Kconfig
 new file mode 100644
 index 0000000..47d0878

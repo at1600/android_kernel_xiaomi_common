@@ -1,0 +1,11 @@
+--- init/Kconfig
++++ init/Kconfig
+@@ -928,6 +928,8 @@ config SCHED_PROXY_EXEC
+ 	  This option enables proxy execution, a mechanism for mutex-owning
+ 	  tasks to inherit the scheduling context of higher priority waiters.
+ 
++source "kernel/sched/walt/Kconfig"
++
+ endmenu
+ 
+ #

@@ -1,0 +1,36 @@
+--- kernel/sched/walt/midpoint.c
++++ kernel/sched/walt/midpoint.c
+@@ -9,7 +9,32 @@
+ #include <linux/delay.h>
+ #include <linux/string.h>
+ 
+-#include "../../../drivers/misc/hwid/hwid.h"
++/*
++ * HWID 兜底：本树没有 drivers/misc/hwid/hwid.h（私有 soc-repo），
++ * 本文件只用到 HARDWARE_PROJECT_* 枚举 + get_hw_version_platform()。
++ * 占位值不会与真实 HWID 相等 => midpoint 保持默认 1.9GHz，无机型特调。
++ * 拿到真实 HWID 表后替换枚举与函数即可，其余逻辑不动。
++ */
++#ifndef HARDWARE_PROJECT_P1
++#define HARDWARE_PROJECT_P1	0xFFF1
++#endif
++#ifndef HARDWARE_PROJECT_P11U
++#define HARDWARE_PROJECT_P11U	0xFFF2
++#endif
++#ifndef HARDWARE_PROJECT_P2
++#define HARDWARE_PROJECT_P2	0xFFF3
++#endif
++#ifndef HARDWARE_PROJECT_P3
++#define HARDWARE_PROJECT_P3	0xFFF4
++#endif
++#ifndef HARDWARE_PROJECT_Q200
++#define HARDWARE_PROJECT_Q200	0xFFF5
++#endif
++
++static inline uint32_t get_hw_version_platform(void)
++{
++	return 0;
++}
+ 
+ #define NO_TIMEOUT -1U
+ #define MIDPOINT_DEFAULT_QOS_TIMEOUT_MS 10000U

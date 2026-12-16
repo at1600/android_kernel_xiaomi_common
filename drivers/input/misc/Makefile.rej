@@ -1,0 +1,11 @@
+--- drivers/input/misc/Makefile
++++ drivers/input/misc/Makefile
+@@ -92,3 +92,8 @@ obj-$(CONFIG_INPUT_WM831X_ON)		+= wm831x-on.o
+ obj-$(CONFIG_INPUT_XEN_KBDDEV_FRONTEND)	+= xen-kbdfront.o
+ obj-$(CONFIG_INPUT_YEALINK)		+= yealink.o
+ obj-$(CONFIG_INPUT_IDEAPAD_SLIDEBAR)	+= ideapad_slidebar.o
++
++# Xiaomi haptics
++obj-y				+= cs40l26_haptic/
++# qcom-hv-haptics 依赖私有 drivers/misc/hwid/hwid.h
++obj-$(CONFIG_INPUT_QCOM_HV_HAPTICS)	+= qcom-hv-haptics.o

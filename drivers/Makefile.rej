@@ -1,0 +1,17 @@
+--- drivers/Makefile
++++ drivers/Makefile
+@@ -202,3 +202,14 @@ obj-$(CONFIG_MIHW)		+= mihw/
+ 
+ #Re-Kernel Support
+ obj-$(CONFIG_REKERNEL)		+= rekernel/
++
++# ============ Xiaomi (pandora / SM8850) ============
++obj-y				+= rfchip/
++obj-y				+= ntn/
++obj-y				+= powerinsight/
++obj-y				+= stmvl53l5/
++# RSMC（中电科卫星）源码依赖 3 个私有头，补齐后可改成 obj-y：
++#   cetc_platform/log/cetc_log.h
++#   chipset_common/hwpower/hardware_ic/buck_boost.h
++#   securec.h
++obj-$(CONFIG_CETC_RSMC)		+= rsmc/
