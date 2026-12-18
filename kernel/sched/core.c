@@ -5917,7 +5917,7 @@ static struct rq *finish_task_switch(struct task_struct *prev)
 	 * Any cached block-layer timestamp (plug->cur_ktime) is stale now,
 	 * invalidate it.
 	 */
-	blk_plug_invalidate_ts(tsk);
+	blk_plug_invalidate_ts(current);
 
 	fire_sched_in_preempt_notifiers(current);
 	/*
