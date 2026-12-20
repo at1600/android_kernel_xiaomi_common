@@ -1,0 +1,23 @@
+commit e940f906f975267d20627bfe15171e5c64bb3390
+sched/walt: Honor pipeline rearrange delay for single-cluster pipelines
+
+
+diff --git a/kernel/sched/walt/pipeline.c b/kernel/sched/walt/pipeline.c
+index 51b536905439..39c5bf96ae7d 100644
+--- a/kernel/sched/walt/pipeline.c
++++ b/kernel/sched/walt/pipeline.c
+@@ -861,8 +861,12 @@ void pipeline_rearrange(struct walt_rq *wrq, int found_topapp)
+ 	raw_spin_lock(&heavy_lock);
+ 
+ 	if (single_cluster_pipeline) {
+-		assign_single_cluster_pipeline_cpus();
+-		goto out;
++		if (found_topapp == FIND_HEAVY_WAIT)
++			goto unlock;
++		else {
++			assign_single_cluster_pipeline_cpus();
++			goto out;
++		}
+ 	}
+ 
+ 	if (found_topapp == FIND_HEAVY_SUCCESS && !sysctl_single_thread_pipeline) {

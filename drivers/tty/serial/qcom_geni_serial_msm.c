@@ -11,15 +11,18 @@
 #include <linux/irq.h>
 #include <linux/module.h>
 #include <linux/of.h>
+#include <linux/panic_notifier.h>
 #include <linux/pm_domain.h>
 #include <linux/pm_opp.h>
 #include <linux/platform_device.h>
 #include <linux/pm_runtime.h>
 #include <linux/pm_wakeirq.h>
+#include <linux/reboot.h>
 #include <linux/soc/qcom/geni-se.h>
 #include <linux/serial.h>
 #include <linux/serial_core.h>
 #include <linux/slab.h>
+#include <linux/suspend.h>
 #include <linux/tty.h>
 #include <linux/tty_flip.h>
 #include <dt-bindings/interconnect/qcom,icc.h>
@@ -147,6 +150,8 @@ struct qcom_geni_serial_port {
 	struct qcom_geni_private_data private_data;
 	const struct qcom_geni_device_data *dev_data;
 	struct dev_pm_domain_list *pd_list;
+	struct notifier_block reboot_nb;
+	struct notifier_block panic_nb;
 };
 
 static const struct uart_ops qcom_geni_console_pops;
@@ -1206,10 +1211,7 @@ static int qcom_geni_serial_startup(struct uart_port *uport)
 			return ret;
 	}
 
-	uart_port_lock_irq(uport);
 	qcom_geni_serial_start_rx(uport);
-	uart_port_unlock_irq(uport);
-
 	enable_irq(uport->irq);
 
 	return 0;
@@ -1342,6 +1344,7 @@ static int geni_serial_set_level(struct uart_port *uport, unsigned long baud)
 {
 	struct qcom_geni_serial_port *port = to_dev_port(uport);
 	struct device *perf_dev = port->pd_list->pd_devs[DOMAIN_IDX_PERF];
+	int ret;
 
 	/*
 	 * The performance protocol sets UART communication
@@ -1371,7 +1374,12 @@ static int geni_serial_set_level(struct uart_port *uport, unsigned long baud)
 	 * +---------------------+--------------------+
 	 */
 
-	return geni_serial_pm_opp_set_level(perf_dev, baud);
+	dev_dbg(uport->dev, "Calling Opp set level for %lu baud rate\n", baud);
+	ret = geni_serial_pm_opp_set_level(perf_dev, baud);
+	if (ret)
+		dev_err(uport->dev, "performance operation(%lu) failed with err=%d\n",
+			baud, ret);
+	return ret;
 }
 
 static void qcom_geni_serial_set_termios(struct uart_port *uport,
@@ -1683,6 +1691,19 @@ static int geni_serial_resources_on(struct uart_port *uport)
 	return ret;
 }
 
+static int geni_serial_power_state(struct uart_port *uport, bool power_on)
+{
+	int ret = 0;
+	struct qcom_geni_serial_port *port = to_dev_port(uport);
+
+	if (!power_on)
+		ret = port->dev_data->geni_serial_set_rate(uport, 300);
+	if (ret)
+		dev_err(port->se.dev, "failed to set lowest opp ret=%d\n", ret);
+
+	return ret;
+}
+
 static int geni_serial_resource_state(struct uart_port *uport, bool power_on)
 {
 	return power_on ? geni_serial_resources_on(uport) : geni_serial_resources_off(uport);
@@ -1695,9 +1716,10 @@ static int geni_serial_pwr_init(struct uart_port *uport)
 
 	ret = dev_pm_domain_attach_list(port->se.dev,
 					&port->dev_data->pd_data, &port->pd_list);
-	if (ret <= 0)
+	if (ret <= 0) {
+		dev_err(port->se.dev, "Failed to attach domain: %d\n", ret);
 		return -EINVAL;
-
+	}
 	return 0;
 }
 
@@ -1738,19 +1760,63 @@ static int geni_serial_resource_init(struct uart_port *uport)
 
 	return 0;
 }
+
+static int qcom_geni_gvm_reboot_cb(struct notifier_block *nb,
+			unsigned long action, void *data)
+{
+	struct qcom_geni_serial_port *port = container_of(nb, struct qcom_geni_serial_port,
+							  reboot_nb);
+	struct uart_port *uport = &port->uport;
+
+	switch (action) {
+	case SYS_RESTART:
+	case SYS_POWER_OFF:
+	case SYS_HALT:
+		if (pm_runtime_status_suspended(uport->dev))
+			return NOTIFY_OK;
+
+		qcom_geni_serial_shutdown(uport);
+		break;
+	default:
+		dev_err(uport->dev, "GVM: Invalid request\n");
+	}
+
+	return NOTIFY_OK;
+}
+
+static int qcom_geni_gvm_panic_cb(struct notifier_block *nb,
+		       unsigned long event, void *ptr)
+{
+	struct qcom_geni_serial_port *port = container_of(nb, struct qcom_geni_serial_port,
+							  panic_nb);
+	struct uart_port *uport = &port->uport;
+
+	if (pm_runtime_status_suspended(uport->dev))
+		return NOTIFY_OK;
+
+	qcom_geni_serial_shutdown(uport);
+
+	return NOTIFY_OK;
+}
+
 static void qcom_geni_serial_pm(struct uart_port *uport,
 		unsigned int new_state, unsigned int old_state)
 {
+	int ret;
+
 	/* If we've never been called, treat it as off */
 	if (old_state == UART_PM_STATE_UNDEFINED)
 		old_state = UART_PM_STATE_OFF;
 
-	if (new_state == UART_PM_STATE_ON && old_state == UART_PM_STATE_OFF)
-		pm_runtime_resume_and_get(uport->dev);
-	else if (new_state == UART_PM_STATE_OFF &&
-			old_state == UART_PM_STATE_ON)
+	if (new_state == UART_PM_STATE_ON && old_state == UART_PM_STATE_OFF) {
+		ret = pm_runtime_resume_and_get(uport->dev);
+		if (ret < 0) {
+			dev_err(uport->dev, "Failed to resume device in pm ops:%d\n", ret);
+			return;
+		}
+	} else if (new_state == UART_PM_STATE_OFF && old_state == UART_PM_STATE_ON) {
 		pm_runtime_put_sync(uport->dev);
-
+	}
 }
 
 static const struct uart_ops qcom_geni_console_pops = {
@@ -1903,6 +1969,25 @@ static int qcom_geni_serial_probe(struct platform_device *pdev)
 	if (ret)
 		goto error;
 
+	if (!uart_console(uport)) {
+		/* Register reboot notifier */
+		port->reboot_nb.notifier_call = qcom_geni_gvm_reboot_cb;
+		ret = register_reboot_notifier(&port->reboot_nb);
+		if (ret) {
+			dev_err(uport->dev, "Failed to register reboot notifier: %d\n", ret);
+			goto error;
+		}
+
+		/* Register panic notifier */
+		port->panic_nb.notifier_call = qcom_geni_gvm_panic_cb;
+		ret = atomic_notifier_chain_register(&panic_notifier_list, &port->panic_nb);
+		if (ret) {
+			dev_err(uport->dev, "Failed to register panic notifier: %d\n", ret);
+			unregister_reboot_notifier(&port->reboot_nb);
+			goto error;
+		}
+	}
+
 	return 0;
 
 error:
@@ -1915,6 +2000,15 @@ static void qcom_geni_serial_remove(struct platform_device *pdev)
 {
 	struct qcom_geni_serial_port *port = platform_get_drvdata(pdev);
 	struct uart_driver *drv = port->private_data.drv;
+	struct uart_port *uport = &port->uport;
+
+	if (!uart_console(uport)) {
+		/* Unregister panic notifier */
+		atomic_notifier_chain_unregister(&panic_notifier_list, &port->panic_nb);
+
+		/* Unregister reboot notifier */
+		unregister_reboot_notifier(&port->reboot_nb);
+	}
 
 	pm_runtime_disable(port->se.dev);
 	uart_remove_one_port(drv, &port->uport);
@@ -1968,6 +2062,9 @@ static int qcom_geni_serial_resume(struct device *dev)
 	struct uart_port *uport = &port->uport;
 	struct qcom_geni_private_data *private_data = uport->private_data;
 
+	if (pm_suspend_target_state == PM_SUSPEND_MEM)
+		port->setup = false;
+
 	ret = uart_resume_port(private_data->drv, uport);
 	if (uart_console(uport))
 		geni_icc_set_bw(&port->se);
@@ -2001,6 +2098,7 @@ static const struct qcom_geni_device_data sa8255p_qcom_geni_console_data = {
 	},
 	.geni_serial_pwr_rsc_init = geni_serial_pwr_init,
 	.geni_serial_set_rate = geni_serial_set_level,
+	.geni_serial_switch_power_state = geni_serial_power_state,
 };
 
 static const struct qcom_geni_device_data sa8255p_qcom_geni_uart_data = {
@@ -2013,6 +2111,7 @@ static const struct qcom_geni_device_data sa8255p_qcom_geni_uart_data = {
 	},
 	.geni_serial_pwr_rsc_init = geni_serial_pwr_init,
 	.geni_serial_set_rate = geni_serial_set_level,
+	.geni_serial_switch_power_state = geni_serial_power_state,
 };
 
 static const struct dev_pm_ops qcom_geni_serial_pm_ops = {

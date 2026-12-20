@@ -176,6 +176,9 @@ static const struct of_device_id msm_usb_id_table[] = {
 		.compatible = "qcom,usb-ssphy-qmp-v2",
 	},
 	{
+		.compatible = "qcom,usb-ssphy-qmp-v2-fw-managed",
+	},
+	{
 		.compatible = "qcom,usb-ssphy-qmp-dp-combo",
 	},
 	{
@@ -815,6 +818,12 @@ static int msm_ssphy_qmp_set_suspend(struct usb_phy *uphy, int suspend)
 		return 0;
 	}
 
+	if (phy->fw_managed_pwr && suspend == PHY_FORCE_SUSPEND) {
+		pm_runtime_force_suspend(phy->pd_devs[UTXR]);
+		pm_runtime_force_suspend(phy->pd_devs[UCORE]);
+		return 0;
+	}
+
 	if (suspend) {
 		if (phy->cable_connected) {
 			msm_ssusb_qmp_enable_autonomous(phy, 1);
@@ -1070,6 +1079,10 @@ static void msm_ssphy_qmp_enable_clks(struct msm_ssphy_qmp *phy, bool on)
 
 		phy->clk_enabled = false;
 	}
+
+	if (of_device_is_compatible(dev->of_node,
+			"qcom,usb-ssphy-qmp-v2-fw-managed"))
+		phy->fw_managed_pwr = true;
 }
 
 

@@ -26,6 +26,7 @@
 #include <linux/pinctrl/consumer.h>
 #include <linux/sched/clock.h>
 #include <linux/slab.h>
+#include <linux/compiler.h>
 
 #define SE_GENI_TEST_BUS_CTRL	0x44
 #define SE_NUM_FOR_TEST_BUS	5
@@ -1080,6 +1081,7 @@ static void gi2c_ev_cb(struct dma_chan *ch, struct msm_gpi_cb const *cb_str,
 {
 	struct geni_i2c_dev *gi2c;
 	u32 m_stat;
+	u16 flags;
 
 	if (!ptr || !cb_str) {
 		pr_err("%s: Invalid ev_cb buffer\n", __func__);
@@ -1089,6 +1091,10 @@ static void gi2c_ev_cb(struct dma_chan *ch, struct msm_gpi_cb const *cb_str,
 	gi2c = (struct geni_i2c_dev *)ptr;
 	m_stat = cb_str->status;
 
+	if (!READ_ONCE(gi2c->cur))
+		return;
+
+	flags = READ_ONCE(gi2c->cur->flags);
 	switch (cb_str->cb_event) {
 	case MSM_GPI_QUP_ERROR:
 	case MSM_GPI_QUP_SW_ERROR:
@@ -1100,19 +1106,23 @@ static void gi2c_ev_cb(struct dma_chan *ch, struct msm_gpi_cb const *cb_str,
 	case MSM_GPI_QUP_NOTIFY:
 	case MSM_GPI_QUP_CH_ERROR:
 		if (m_stat & M_GP_IRQ_1_EN)
-			geni_i2c_check_addr_data_nack(gi2c, gi2c->cur->flags);
+			geni_i2c_check_addr_data_nack(gi2c, flags);
 		if (m_stat & M_GP_IRQ_3_EN)
 			geni_i2c_err(gi2c, I2C_BUS_PROTO);
 		if (m_stat & M_GP_IRQ_4_EN)
 			geni_i2c_err(gi2c, I2C_ARB_LOST);
-		complete(&gi2c->xfer);
+
+		if (cb_str->cb_event == MSM_GPI_QUP_NOTIFY)
+			complete(&gi2c->xfer);
 		break;
 	default:
+		I2C_LOG_ERR(gi2c->ipcl, false, gi2c->dev, "%s: Unknown event type: %d\n",
+			    __func__, cb_str->cb_event);
 		break;
 	}
 	if (cb_str->cb_event != MSM_GPI_QUP_NOTIFY) {
 		I2C_LOG_ERR(gi2c->ipcl, false, gi2c->dev,
-			    "GSI QN err:0x%x, status:0x%x, err:%d\n",
+			    "GSI QN err:0x%x, status:0x%x, cb_event:%d\n",
 			     cb_str->error_log.error_code,
 			     m_stat, cb_str->cb_event);
 		gi2c->gsi_err = true;
@@ -1124,6 +1134,8 @@ static void gi2c_gsi_cb_err(struct msm_gpi_dma_async_tx_cb_param *cb,
 								char *xfer)
 {
 	struct geni_i2c_dev *gi2c;
+	struct i2c_msg *cur;
+	u16 flags;
 
 	if (!cb || !cb->userdata) {
 		pr_err("%s: Invalid gsi_cb\n", __func__);
@@ -1131,19 +1143,20 @@ static void gi2c_gsi_cb_err(struct msm_gpi_dma_async_tx_cb_param *cb,
 	}
 
 	gi2c = cb->userdata;
-
-	if (!gi2c->cur) {
+	cur = READ_ONCE(gi2c->cur);
+	if (!cur) {
 		geni_i2c_err(gi2c, GENI_SPURIOUS_IRQ);
 		I2C_LOG_DBG(gi2c->ipcl, false, gi2c->dev, "%s: Invalid gi2c dev\n", __func__);
 		return;
 	}
 
 	if (cb->status & DM_I2C_CB_ERR) {
+		flags = READ_ONCE(cur->flags);
 		I2C_LOG_DBG(gi2c->ipcl, false, gi2c->dev,
 			    "%s TCE Unexpected Err, stat:0x%x\n",
 				xfer, cb->status);
 		if (cb->status & (BIT(GP_IRQ1) << 5))
-			geni_i2c_check_addr_data_nack(gi2c, gi2c->cur->flags);
+			geni_i2c_check_addr_data_nack(gi2c, flags);
 		if (cb->status & (BIT(GP_IRQ3) << 5))
 			geni_i2c_err(gi2c, I2C_BUS_PROTO);
 		if (cb->status & (BIT(GP_IRQ4) << 5))
@@ -1254,6 +1267,8 @@ static void gi2c_gsi_rx_cb(void *ptr)
 {
 	struct msm_gpi_dma_async_tx_cb_param *rx_cb = ptr;
 	struct geni_i2c_dev *gi2c;
+	struct i2c_msg *cur;
+	u16 flags;
 
 	if (!(rx_cb && rx_cb->userdata)) {
 		pr_err("%s: Invalid rx_cb buffer\n", __func__);
@@ -1261,13 +1276,15 @@ static void gi2c_gsi_rx_cb(void *ptr)
 	}
 
 	gi2c = rx_cb->userdata;
-	if (!gi2c->cur) {
+	cur = READ_ONCE(gi2c->cur);
+	if (!cur) {
 		geni_i2c_err(gi2c, GENI_SPURIOUS_IRQ);
 		complete(&gi2c->xfer);
 		return;
 	}
 
-	if (gi2c->cur->flags & I2C_M_RD) {
+	flags = READ_ONCE(cur->flags);
+	if (flags & I2C_M_RD) {
 		gi2c_gsi_cb_err(rx_cb, "RX");
 		complete(&gi2c->xfer);
 	}
@@ -1742,7 +1759,6 @@ static int geni_i2c_gsi_stop_on_bus(struct geni_i2c_dev *gi2c)
 	bool tx_chan = true;
 	dma_cookie_t tx_cookie;
 
-	gi2c->err = 0;
 	reinit_completion(&gi2c->xfer);
 
 	go_t->dword[0] = MSM_GPI_I2C_GO_TRE_DWORD0(0, 0, I2C_STOP_ON_BUS);
@@ -3095,6 +3111,38 @@ static int get_geni_se_i2c_hub(struct geni_i2c_dev *gi2c)
 #endif
 
 /**
+ * geni_se_handle_common_resources - Load and initialize common SE resources for I2C.
+ * @pdev: Pointer to the platform device structure.
+ * @gi2c: geni i2c structure as a pointer.
+ *
+ * This function attempts to load common SE resources for the I2C device from
+ * the device tree. If the resources are not explicitly defined in the DTSI,
+ * it falls back to initializing them with default values based on performance
+ * mode. For high-performance mode, it uses predefined vote values and bandwidth.
+ * For normal mode, it calculates bandwidth based on the configured clock frequency.
+ *
+ * Return: 0 on success, or a negative error code on failure.
+ */
+static int geni_se_handle_common_resources(struct platform_device *pdev, struct geni_i2c_dev *gi2c)
+{
+	int ret;
+
+	ret = geni_se_get_common_resources(pdev, &gi2c->i2c_rsc);
+	if (ret) {
+		if (gi2c->is_high_perf) {
+			ret = geni_se_common_resources_init(&gi2c->i2c_rsc,
+							    I2C_CORE2X_VOTE, GENI_DEFAULT_BW,
+							    (DEFAULT_SE_CLK * DEFAULT_BUS_WIDTH));
+		} else {
+			ret = geni_se_common_resources_init(&gi2c->i2c_rsc,
+							    GENI_DEFAULT_BW, GENI_DEFAULT_BW,
+							    Bps_to_icc(gi2c->clk_freq_out));
+		}
+	}
+	return ret;
+}
+
+/**
  * geni_i2c_resources_init: initialize clk, icc vote, read dt property
  * @pdev: Platform driver handle
  * @gi2c: geni i2c structure as a pointer
@@ -3171,16 +3219,7 @@ static int geni_i2c_resources_init(struct platform_device *pdev, struct geni_i2c
 		gi2c->is_i2c_rtl_based  = true;
 		dev_info(gi2c->dev, "%s: RTL based SE\n", __func__);
 	} else {
-		if (gi2c->is_high_perf)
-			ret =
-			geni_se_common_resources_init(&gi2c->i2c_rsc,
-						      I2C_CORE2X_VOTE, GENI_DEFAULT_BW,
-						      (DEFAULT_SE_CLK * DEFAULT_BUS_WIDTH));
-		else
-			ret =
-			geni_se_common_resources_init(&gi2c->i2c_rsc,
-						      GENI_DEFAULT_BW, GENI_DEFAULT_BW,
-						      Bps_to_icc(gi2c->clk_freq_out));
+		ret = geni_se_handle_common_resources(pdev, gi2c);
 		if (ret) {
 			dev_err(&pdev->dev, "%s: Error - resources_init ret:%d\n",
 				__func__, ret);
@@ -3809,4 +3848,3 @@ module_init(i2c_dev_init);
 module_exit(i2c_dev_exit);
 MODULE_LICENSE("GPL");
 MODULE_ALIAS("platform:i2c_geni");
-

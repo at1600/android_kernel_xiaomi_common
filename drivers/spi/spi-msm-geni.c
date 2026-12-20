@@ -2802,8 +2802,10 @@ static void geni_spi_handle_tx(struct spi_geni_master *mas)
 	int max_bytes = 0;
 	const u8 *tx_buf = NULL;
 
-	if (!mas->cur_xfer)
+	if (!mas->cur_xfer || !mas->cur_xfer->tx_buf) {
+		SPI_LOG_DBG(mas->ipc, false, mas->dev, "cur_xfer or tx_buf are NULL\n");
 		return;
+	}
 
 	/*
 	 * For non-byte aligned bits-per-word values:
@@ -2856,8 +2858,10 @@ static void geni_spi_handle_rx(struct spi_geni_master *mas)
 	int rx_wc = 0;
 	u8 *rx_buf = NULL;
 
-	if (!mas->cur_xfer)
+	if (!mas->cur_xfer || !mas->cur_xfer->rx_buf) {
+		SPI_LOG_DBG(mas->ipc, false, mas->dev, "cur_xfer or rx_buf are NULL\n");
 		return;
+	}
 
 	rx_buf = mas->cur_xfer->rx_buf;
 	rx_wc = (rx_fifo_status & RX_FIFO_WC_MSK);
@@ -2898,10 +2902,14 @@ static void geni_spi_handle_rx(struct spi_geni_master *mas)
 
 static irqreturn_t geni_spi_irq(int irq, void *data)
 {
-	struct spi_geni_master *mas = data;
+	struct spi_geni_master *mas;
 	u32 m_irq = 0;
 	unsigned long long start_time;
 
+	if (unlikely(!data))
+		return IRQ_HANDLED;
+
+	mas = (struct spi_geni_master *)data;
 	start_time = geni_capture_start_time(&mas->spi_rsc, mas->ipc_log_kpi, __func__,
 					     mas->spi_kpi);
 
@@ -3111,7 +3119,7 @@ static int geni_spi_resources_init(struct platform_device *pdev, struct spi_geni
 	}
 
 	/* call set_bw for once, then do icc_enable/disable */
-	ret = geni_icc_set_bw(spi_rsc);
+	ret = geni_common_icc_set_bw(spi_rsc, geni_mas->ipc);
 	if (ret) {
 		dev_err(&pdev->dev, "%s: icc set bw failed ret:%d\n",
 			__func__, ret);
@@ -3719,6 +3727,7 @@ static const struct of_device_id spi_geni_dt_match[] = {
 	{ .compatible = "qcom,qspi-geni" },
 	{}
 };
+MODULE_DEVICE_TABLE(of, spi_geni_dt_match);
 
 static struct platform_driver spi_geni_driver = {
 	.probe  = spi_geni_probe,

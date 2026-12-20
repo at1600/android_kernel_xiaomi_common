@@ -234,6 +234,19 @@ static void glink_cma_tx_kick(struct qcom_glink_pipe *glink_pipe)
 	mbox_send_message(cma->mbox_chan, NULL);
 	mbox_client_txdone(cma->mbox_chan, 0);
 }
+
+static void glink_cma_rx_reset(struct qcom_glink_pipe *np)
+{
+	struct glink_cma_pipe *pipe = to_glink_cma_pipe(np);
+	*pipe->tail = 0;
+}
+
+static void glink_cma_tx_reset(struct qcom_glink_pipe *np)
+{
+	struct glink_cma_pipe *pipe = to_glink_cma_pipe(np);
+	*pipe->head = 0;
+}
+
 static void glink_cma_native_init(struct glink_cma_dev *gdev)
 {
 	struct qcom_glink_pipe *tx_native = &gdev->tx_pipe.native;
@@ -243,11 +256,13 @@ static void glink_cma_native_init(struct glink_cma_dev *gdev)
 	tx_native->avail = glink_cma_tx_avail;
 	tx_native->write = glink_cma_tx_write;
 	tx_native->kick = glink_cma_tx_kick;
+	tx_native->reset = glink_cma_tx_reset;
 
 	rx_native->length = FIFO_SIZE;
 	rx_native->avail = glink_cma_rx_avail;
 	rx_native->peek = glink_cma_rx_peek;
 	rx_native->advance = glink_cma_rx_advance;
+	rx_native->reset = glink_cma_rx_reset;
 	GLINK_CMA_DEBUG_LOG(gdev->glink_cma_ilc, "success");
 }
 
@@ -297,7 +312,8 @@ static irqreturn_t qcom_glink_cma_intr(int irq, void *data)
 {
 	struct glink_cma_dev *gdev = data;
 
-	qcom_glink_native_rx(gdev->glink);
+	if (gdev->glink)
+		qcom_glink_native_rx(gdev->glink);
 
 	return IRQ_HANDLED;
 }
@@ -307,7 +323,7 @@ struct glink_cma_dev *qcom_glink_cma_register(struct device *parent, struct devi
 	struct glink_cma_dev *gdev;
 	struct qcom_glink *glink;
 	struct device *dev;
-	int rc, ret;
+	int rc, ret, irq;
 
 	if (!parent || !node || !config)
 		return ERR_PTR(-EINVAL);
@@ -343,13 +359,21 @@ struct glink_cma_dev *qcom_glink_cma_register(struct device *parent, struct devi
 
 	scnprintf(gdev->irqname, 32, "glink-native-%s", gdev->name);
 
-	gdev->irq = of_irq_get(gdev->dev.of_node, 0);
+	gdev->glink = glink;
+
+	irq = of_irq_get(gdev->dev.of_node, 0);
+	if (irq < 0) {
+		pr_err("%s: failed to get IRQ %d\n", __func__, irq);
+		rc = irq;
+		goto err_put_glink;
+	}
+	gdev->irq = irq;
 	ret = devm_request_irq(&gdev->dev, gdev->irq, qcom_glink_cma_intr,
 							IRQF_NO_SUSPEND,
 							gdev->irqname, gdev);
 	if (ret) {
-		pr_err("%s: failed to request irq\n", __func__);
-		goto err_put_dev;
+		pr_err("%s: failed to request irq %d\n", __func__, ret);
+		goto err_put_glink;
 	}
 
 	gdev->mbox_client.dev = &gdev->dev;
@@ -369,8 +393,6 @@ struct glink_cma_dev *qcom_glink_cma_register(struct device *parent, struct devi
 		goto err_free_mbox;
 	}
 
-	gdev->glink = glink;
-
 	GLINK_CMA_DEBUG_LOG(gdev->glink_cma_ilc, "success");
 	return gdev;
 
@@ -380,7 +402,6 @@ err_free_mbox:
 err_put_dev:
 	GLINK_CMA_DEBUG_LOG(gdev->glink_cma_ilc, "Exit error %d", rc);
 	device_unregister(dev);
-	kfree(gdev);
 
 	return ERR_PTR(rc);
 }

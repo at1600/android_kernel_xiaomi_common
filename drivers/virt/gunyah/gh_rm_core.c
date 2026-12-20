@@ -156,6 +156,8 @@ static void gh_rm_complete_vm_setup(unsigned long action, void *msg)
 
 		if (payload->vmid > QCOM_SCM_MAX_MANAGED_VMID)
 			return;
+		if (payload->vmid == GH_SELF_VMID)
+			return;
 		if (payload->vm_status == GH_RM_VM_STATUS_READY) {
 			ret = gh_rm_get_vm_name(payload->vmid, &vm_name);
 			if (ret < 0) {
@@ -399,10 +401,24 @@ int gh_rm_get_vm_id_info(gh_vmid_t vmid)
 			ret = -EINVAL;
 		} else {
 			ret = gh_update_vm_prop_table(vm_name, &vm_prop);
-			if (ret == -EEXIST)
+			if (ret == -EEXIST) {
 				ret = 0;
+				goto free_info;
+			}
 		}
 	}
+
+	if (ret)
+		goto free_info;
+
+	kfree(id_entries);
+	return ret;
+
+free_info:
+	kfree(vm_prop.guid);
+	kfree(vm_prop.uri);
+	kfree(vm_prop.name);
+	kfree(vm_prop.sign_auth);
 
 	kfree(id_entries);
 	return ret;
@@ -974,7 +990,8 @@ static int gh_rm_status_nb_handler(struct notifier_block *this,
 	u8 vm_status = vm_status_payload->vm_status;
 	int ret;
 
-	if (cmd != GH_RM_NOTIF_VM_STATUS || vm_status_payload->vmid > QCOM_SCM_MAX_MANAGED_VMID)
+	if (cmd != GH_RM_NOTIF_VM_STATUS || vm_status_payload->vmid > QCOM_SCM_MAX_MANAGED_VMID ||
+	    vm_status_payload->vmid == GH_SELF_VMID)
 		return NOTIFY_DONE;
 
 	switch (vm_status) {
@@ -1062,6 +1079,8 @@ static int gh_vm_status_nb_handler(struct notifier_block *this,
 				*vmid, ret);
 			return NOTIFY_DONE;
 		}
+		if (*vmid == GH_SELF_VMID)
+			return NOTIFY_DONE;
 		ret = gh_rm_get_vm_name(*vmid, &vm_name);
 		if (ret < 0) {
 			pr_err("Failed to get vm name for vmid = %d ret = %d\n",
@@ -1080,6 +1099,8 @@ static int gh_vm_status_nb_handler(struct notifier_block *this,
 		break;
 	}
 	case GH_VM_EXITED: {
+		if (*vmid == GH_SELF_VMID)
+			return NOTIFY_DONE;
 		ret = gh_rm_get_vm_name(*vmid, &vm_name);
 		if (ret < 0) {
 			pr_err("Failed to get vm name for vmid = %d ret = %d\n", *vmid, ret);

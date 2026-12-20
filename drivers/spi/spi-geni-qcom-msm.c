@@ -17,6 +17,7 @@
 #include <linux/soc/qcom/geni-se.h>
 #include <linux/spi/spi.h>
 #include <linux/spinlock.h>
+#include <linux/suspend.h>
 
 /* SPI SE specific registers and respective register fields */
 #define SE_SPI_CPHA		0x224
@@ -158,8 +159,7 @@ static int get_spi_clk_cfg(unsigned int speed_hz,
 	return ret;
 }
 
-static void handle_se_timeout(struct spi_controller *spi,
-			      struct spi_message *msg)
+static void handle_se_timeout(struct spi_controller *spi)
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	unsigned long time_left;
@@ -173,24 +173,20 @@ static void handle_se_timeout(struct spi_controller *spi,
 	xfer = mas->cur_xfer;
 	mas->cur_xfer = NULL;
 
-	if (spi->target) {
-		/*
-		 * skip CMD Cancel sequnece since spi target
-		 * doesn`t support CMD Cancel sequnece
-		 */
+	/* The controller doesn't support the Cancel commnand in target mode */
+	if (!spi->target) {
+		reinit_completion(&mas->cancel_done);
+		geni_se_cancel_m_cmd(se);
+
 		spin_unlock_irq(&mas->lock);
-		goto reset_if_dma;
+
+		time_left = wait_for_completion_timeout(&mas->cancel_done, HZ);
+		if (time_left)
+			goto reset_if_dma;
+
+		spin_lock_irq(&mas->lock);
 	}
 
-	reinit_completion(&mas->cancel_done);
-	geni_se_cancel_m_cmd(se);
-	spin_unlock_irq(&mas->lock);
-
-	time_left = wait_for_completion_timeout(&mas->cancel_done, HZ);
-	if (time_left)
-		goto reset_if_dma;
-
-	spin_lock_irq(&mas->lock);
 	reinit_completion(&mas->abort_done);
 	geni_se_abort_m_cmd(se);
 	spin_unlock_irq(&mas->lock);
@@ -238,7 +234,7 @@ reset_if_dma:
 	}
 }
 
-static void handle_gpi_timeout(struct spi_controller *spi, struct spi_message *msg)
+static void handle_gpi_timeout(struct spi_controller *spi)
 {
 	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 
@@ -253,10 +249,10 @@ static void spi_geni_handle_err(struct spi_controller *spi, struct spi_message *
 	switch (mas->cur_xfer_mode) {
 	case GENI_SE_FIFO:
 	case GENI_SE_DMA:
-		handle_se_timeout(spi, msg);
+		handle_se_timeout(spi);
 		break;
 	case GENI_GPI_DMA:
-		handle_gpi_timeout(spi, msg);
+		handle_gpi_timeout(spi);
 		break;
 	default:
 		dev_err(mas->dev, "Abort on Mode:%d not supported\n", mas->cur_xfer_mode);
@@ -339,7 +335,7 @@ static void spi_geni_set_cs(struct spi_device *slv, bool set_flag)
 	time_left = wait_for_completion_timeout(&mas->cs_done, HZ);
 	if (!time_left) {
 		dev_warn(mas->dev, "Timeout setting chip select\n");
-		handle_se_timeout(spi, NULL);
+		handle_se_timeout(spi);
 	}
 
 exit:
@@ -443,7 +439,7 @@ static int setup_fifo_params(struct spi_device *spi_slv,
 		mas->last_mode = spi_slv->mode;
 	}
 
-	return mas->dev_data->geni_spi_set_rate(mas->se.dev, spi_slv->max_speed_hz);
+	return 0;
 }
 
 static void
@@ -676,6 +672,9 @@ static int spi_geni_init(struct spi_geni_master *mas)
 	u32 spi_tx_cfg, fifo_disable;
 	int ret = -ENXIO;
 
+	if (mas->cur_xfer_mode != GENI_SE_INVALID)
+		return 0;
+
 	pm_runtime_get_sync(mas->dev);
 
 	proto = geni_se_read_proto(se);
@@ -726,7 +725,6 @@ static int spi_geni_init(struct spi_geni_master *mas)
 
 		dev_warn(mas->dev, "FIFO mode disabled, but couldn't get DMA, fall back to FIFO mode\n");
 		fallthrough;
-
 	case 0:
 		mas->cur_xfer_mode = GENI_SE_FIFO;
 		geni_se_select_mode(se, GENI_SE_FIFO);
@@ -1059,6 +1057,17 @@ static irqreturn_t geni_spi_isr(int irq, void *data)
 	return IRQ_HANDLED;
 }
 
+static int spi_geni_target_abort(struct spi_controller *spi)
+{
+	if (!spi->cur_msg)
+		return 0;
+
+	handle_se_timeout(spi);
+	spi_finalize_current_transfer(spi);
+
+	return 0;
+}
+
 static int geni_spi_set_level(struct device *dev, unsigned long clk_freq)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
@@ -1078,6 +1087,23 @@ static int geni_spi_set_level(struct device *dev, unsigned long clk_freq)
 
 	ret = dev_pm_opp_set_opp(perf_dev, opp);
 	dev_pm_opp_put(opp);
+	return ret;
+}
+
+static int geni_spi_power_state(struct device *dev, bool power_on)
+{
+
+	struct spi_controller *spi = dev_get_drvdata(dev);
+	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
+	int ret = 0;
+
+	if (!power_on) {
+		ret = mas->dev_data->geni_spi_set_rate(mas->se.dev, 1000);
+		if (ret)
+			dev_err(mas->se.dev, "failed to reduce SPI rate during power-off: %d\n",
+				ret);
+	}
+
 	return ret;
 }
 
@@ -1225,6 +1251,9 @@ static int spi_geni_probe(struct platform_device *pdev)
 	init_completion(&mas->rx_reset_done);
 	spin_lock_init(&mas->lock);
 
+	if (spi->target)
+		spi->target_abort = spi_geni_target_abort;
+
 	pm_runtime_use_autosuspend(&pdev->dev);
 	pm_runtime_set_autosuspend_delay(&pdev->dev, 250);
 	ret = devm_pm_runtime_enable(dev);
@@ -1234,6 +1263,7 @@ static int spi_geni_probe(struct platform_device *pdev)
 	if (device_property_read_bool(&pdev->dev, "spi-slave"))
 		spi->target = true;
 
+	mas->cur_xfer_mode = GENI_SE_INVALID;
 	ret = spi_geni_init(mas);
 	if (ret)
 		return ret;
@@ -1282,6 +1312,9 @@ static int __maybe_unused spi_geni_suspend(struct device *dev)
 	struct spi_controller *spi = dev_get_drvdata(dev);
 	int ret;
 
+	if (spi->target)
+		spi_geni_target_abort(spi);
+
 	ret = spi_controller_suspend(spi);
 	if (ret)
 		return ret;
@@ -1296,11 +1329,21 @@ static int __maybe_unused spi_geni_suspend(struct device *dev)
 static int __maybe_unused spi_geni_resume(struct device *dev)
 {
 	struct spi_controller *spi = dev_get_drvdata(dev);
+	struct spi_geni_master *mas = spi_controller_get_devdata(spi);
 	int ret;
 
 	ret = pm_runtime_force_resume(dev);
 	if (ret)
 		return ret;
+	if (pm_suspend_target_state == PM_SUSPEND_MEM) {
+		mas->last_mode = 0;
+		mas->cur_xfer_mode = GENI_SE_INVALID;
+		ret = spi_geni_init(mas);
+		if (ret) {
+			dev_err(dev, "Failed to re-initialize SPI after suspend: %d\n", ret);
+			return ret;
+		}
+	}
 
 	ret = spi_controller_resume(spi);
 	if (ret)
@@ -1329,6 +1372,7 @@ static const struct geni_spi_desc sa8255p_geni_spi = {
 	},
 	.geni_spi_pwr_rsc_init = geni_spi_pwr_init,
 	.geni_spi_set_rate = geni_spi_set_level,
+	.geni_spi_switch_power_state = geni_spi_power_state,
 };
 
 static const struct of_device_id spi_geni_dt_match[] = {

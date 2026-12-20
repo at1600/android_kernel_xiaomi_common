@@ -197,6 +197,12 @@ static bool con_enabled = IS_ENABLED(CONFIG_SERIAL_MSM_GENI_CONSOLE_DEFAULT_ENAB
 /* Required for polling for 100 msecs */
 #define POLL_WAIT_TIMEOUT_MSEC	100
 
+#if IS_ENABLED(CONFIG_MSM_GPI_DMA_DEBUG)
+#define GSI_STOP_RX_TIMEOUT	2500
+#else
+#define GSI_STOP_RX_TIMEOUT	750
+#endif
+
 /* Required for polling for 25 msecs */
 #define CMD_DONE_TIMEOUT_MSEC	25
 
@@ -712,7 +718,7 @@ int msm_geni_serial_resources_on(struct msm_geni_serial_port *port)
 	}
 
 	UART_LOG_DBG(port->ipc_log_misc, port->uport.dev, "%s: ICC BW voting\n", __func__);
-	ret = geni_icc_set_bw(&port->se);
+	ret = geni_common_icc_set_bw(&port->se, port->ipc_log_misc);
 	if (ret) {
 		UART_LOG_DBG(port->ipc_log_misc, port->uport.dev,
 			     "%s: Error %d ICC BW voting failed\n", __func__, ret);
@@ -1247,11 +1253,26 @@ static int wait_for_transfers_inflight(struct uart_port *uport)
 		rx_len_in =
 			geni_read_reg(uport->membase, SE_DMA_RX_LEN_IN);
 		if (rx_len_in) {
+			/*
+			 * During wakeup-byte detection, RX may remain active with rx_len_in
+			 * set while wakeup_comp is still pending. Allow suspend to continue
+			 * so the normal suspend path can stop the RX sequencer.
+			 */
+			if (port->wakeup_byte && port->wakeup_irq &&
+			    atomic_read(&port->check_wakeup_byte) &&
+			    !completion_done(&port->wakeup_comp)) {
+				UART_LOG_DBG(port->ipc_log_misc, uport->dev,
+					     "%s: rx_len_in=%u wakeup byte pending\n",
+					     __func__, rx_len_in);
+				return 0;
+			}
+
 			UART_LOG_DBG(port->ipc_log_misc, uport->dev,
-				"%s: Bailout rx_len_in is set %d\n", __func__, rx_len_in);
+				     "%s: Bailout rx_len_in is set %u\n",
+				     __func__, rx_len_in);
 			return -EBUSY;
 		}
-		geni_se_dump_dbg_regs(uport);
+			geni_se_dump_dbg_regs(uport);
 	}
 	return 0;
 }
@@ -1303,8 +1324,9 @@ static int vote_clock_off(struct uart_port *uport)
 	UART_LOG_DBG(port->ipc_log_pwr, uport->dev,
 		     "Enter %s:%s ioctl_count:%d\n",
 		     __func__, current->comm, port->ioctl_count);
-	if (!pm_runtime_enabled(uport->dev)) {
-		dev_err(uport->dev, "RPM not available.Can't enable clocks\n");
+	if (!pm_runtime_enabled(uport->dev) || !pm_runtime_active(uport->dev)) {
+		dev_err(uport->dev,
+			"RPM not available or not active, clock status read would fail\n");
 		return -EPERM;
 	}
 	if (!port->ioctl_count) {
@@ -2098,10 +2120,16 @@ static void msm_geni_deallocate_chan(struct uart_port *uport)
 {
 	struct msm_geni_serial_port *msm_port = GET_DEV_PORT(uport);
 
-	dma_release_channel(msm_port->gsi->rx_c);
-	dma_release_channel(msm_port->gsi->tx_c);
-	msm_port->gsi->rx_c = NULL;
-	msm_port->gsi->tx_c = NULL;
+	if (msm_port->gsi->rx_c) {
+		dma_release_channel(msm_port->gsi->rx_c);
+		msm_port->gsi->rx_c = NULL;
+	}
+
+	if (msm_port->gsi->tx_c) {
+		dma_release_channel(msm_port->gsi->tx_c);
+		msm_port->gsi->tx_c = NULL;
+	}
+	UART_LOG_DBG(msm_port->ipc_log_misc, uport->dev, "DMA channel release done\n");
 }
 
 static int msm_geni_allocate_chan(struct uart_port *uport)
@@ -2833,11 +2861,12 @@ static void msm_geni_serial_start_tx(struct uart_port *uport)
 	}
 
 	if (!uart_console(uport) && pm_runtime_enabled(uport->dev)) {
-		UART_LOG_DBG(msm_port->ipc_log_misc, uport->dev,
-			"%s.Power on.\n", __func__);
-		pm_runtime_get(uport->dev);
+		if (msm_port->xfer_mode != GENI_GPI_DMA || !pm_runtime_active(uport->dev)) {
+			UART_LOG_DBG(msm_port->ipc_log_misc, uport->dev,
+				     "%s: Power on.\n", __func__);
+			pm_runtime_get(uport->dev);
+		}
 	}
-
 	/*
 	 * If flush has been triggered earlier from userspace and port is
 	 * still active(not yet closed) then reset the flush_buffers flag.
@@ -3631,8 +3660,9 @@ static int msm_geni_serial_handle_dma_rx(struct uart_port *uport, bool drop_rx)
 		return 0;
 	}
 
-	/* Check RX buffer data for faulty pattern*/
-	check_rx_buf((char *)msm_port->rx_buf, uport, rx_bytes);
+	if (msm_port->wakeup_byte)
+		/* Check RX buffer data for faulty pattern */
+		check_rx_buf((char *)msm_port->rx_buf, uport, rx_bytes);
 
 	if (drop_rx)
 		return 0;
@@ -4100,9 +4130,19 @@ static void msm_geni_wakeup_work(struct work_struct *work)
 
 	port = container_of(work, struct msm_geni_serial_port,
 			    wakeup_irq_dwork.work);
+
+	uport = &port->uport;
+	UART_LOG_DBG(port->ipc_log_rx, uport->dev, "Wakeup work start\n");
+
 	if (!atomic_read(&port->check_wakeup_byte))
 		return;
-	uport = &port->uport;
+
+	if (port->xfer_mode == GENI_GPI_DMA) {
+		if (msm_geni_serial_power_on(uport))
+			UART_LOG_DBG(port->ipc_log_pwr, uport->dev, "Failed to power on\n");
+		return;
+	}
+
 	reinit_completion(&port->wakeup_comp);
 	if (msm_geni_serial_power_on(uport)) {
 		atomic_set(&port->check_wakeup_byte, 0);
@@ -4113,6 +4153,7 @@ static void msm_geni_wakeup_work(struct work_struct *work)
 	/* wait to receive wakeup byte in rx path */
 	if (!wait_for_completion_timeout(&port->wakeup_comp,
 					 msecs_to_jiffies(WAKEBYTE_TIMEOUT_MSEC)))
+		/* Wakeup byte was not received before the timeout. */
 		UART_LOG_DBG(port->ipc_log_rx, uport->dev,
 			     "%s completion of wakeup_comp task timedout %dmsec\n",
 			     __func__, WAKEBYTE_TIMEOUT_MSEC);
@@ -4231,6 +4272,7 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 	struct device *tx_dev = msm_port->wrapper_dev;
 	int ret = 0, j = 0, i, timeout;
 	unsigned long long start_time;
+	int usage_count = atomic_read(&uport->dev->power.usage_count);
 
 	UART_LOG_DBG(msm_port->ipc_log_misc, uport->dev, "%s: %d\n", __func__, true);
 	msm_port->port_state = UART_PORT_SHUTDOWN_IN_PROGRESS;
@@ -4243,10 +4285,13 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 		console_stop(uport->cons);
 		disable_irq(uport->irq);
 	} else {
-		if (!msm_port->ioctl_count)
+		if (!usage_count)
 			msm_geni_serial_power_on(uport);
 
 		if (msm_port->xfer_mode == GENI_GPI_DMA) {
+			/* Prevent device suspend */
+			pm_runtime_forbid(uport->dev);
+
 			/* From the framework every time the stop
 			 * rx sequncer will be called before the closing
 			 * of UART port and due to atomic context we can't
@@ -4258,7 +4303,7 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 					"%s: Stop Rx Engine\n", __func__);
 			timeout = wait_for_completion_timeout
 				(&msm_port->xfer,
-				msecs_to_jiffies(POLL_WAIT_TIMEOUT_MSEC));
+				msecs_to_jiffies(GSI_STOP_RX_TIMEOUT));
 
 			if (!timeout)
 				UART_LOG_DBG(msm_port->ipc_log_misc,
@@ -4295,6 +4340,9 @@ static void msm_geni_serial_shutdown(struct uart_port *uport)
 						     __func__);
 				}
 			}
+
+			/* Allow device to suspend */
+			pm_runtime_allow(uport->dev);
 		} else {
 			msm_geni_serial_stop_tx(uport);
 		}
@@ -4646,6 +4694,7 @@ static int msm_geni_serial_reconfigure_baud_rate(struct uart_port *uport)
 	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
 	struct ktermios *termios = port->current_termios;
 	int ret;
+	unsigned int wait_time = POLL_WAIT_TIMEOUT_MSEC;
 	unsigned long long start_time;
 
 	start_time = geni_capture_start_time(&port->se, port->ipc_log_kpi,
@@ -4674,8 +4723,9 @@ static int msm_geni_serial_reconfigure_baud_rate(struct uart_port *uport)
 	msm_geni_serial_stop_rx(uport);
 
 	if (!uart_console(uport)) {
-		if (!wait_for_completion_timeout(&port->xfer,
-						 msecs_to_jiffies(POLL_WAIT_TIMEOUT_MSEC)))
+		if (port->xfer_mode == GENI_GPI_DMA)
+			wait_time = GSI_STOP_RX_TIMEOUT;
+		if (!wait_for_completion_timeout(&port->xfer, msecs_to_jiffies(wait_time)))
 			UART_LOG_DBG(port->ipc_log_misc, uport->dev,
 				     "%s:Timeout for stop_rx\n", __func__);
 	}
@@ -4775,7 +4825,7 @@ static void msm_geni_serial_set_termios(struct uart_port *uport,
 {
 	unsigned int baud;
 	struct msm_geni_serial_port *port = GET_DEV_PORT(uport);
-	unsigned long poll_wait_time;
+	unsigned int poll_wait_time = POLL_WAIT_TIMEOUT_MSEC;
 	unsigned long long start_time;
 
 	start_time = geni_capture_start_time(&port->se, port->ipc_log_kpi,
@@ -4810,8 +4860,9 @@ static void msm_geni_serial_set_termios(struct uart_port *uport,
 	msm_geni_serial_stop_rx(uport);
 
 	if (!uart_console(uport)) {
-		poll_wait_time = msecs_to_jiffies(POLL_WAIT_TIMEOUT_MSEC);
-		if (!wait_for_completion_timeout(&port->xfer, poll_wait_time))
+		if (port->xfer_mode == GENI_GPI_DMA)
+			poll_wait_time = GSI_STOP_RX_TIMEOUT;
+		if (!wait_for_completion_timeout(&port->xfer, msecs_to_jiffies(poll_wait_time)))
 			UART_LOG_DBG(port->ipc_log_misc, uport->dev,
 				     "%s:Timeout for stop_rx\n", __func__);
 	}
@@ -4847,6 +4898,9 @@ static unsigned int msm_geni_serial_tx_empty(struct uart_port *uport)
 
 	if (port->xfer_mode == GENI_SE_DMA)
 		tx_fifo_status = port->tx_dma ? 1 : 0;
+	else if (port->xfer_mode == GENI_GPI_DMA)
+		tx_fifo_status = (port->tx_dma ||
+				  port->split_dma_tre.immediate_dma_in_progress) ? 1 : 0;
 	else
 		tx_fifo_status = geni_read_reg(uport->membase,
 						SE_GENI_TX_FIFO_STATUS);
@@ -5186,6 +5240,7 @@ static const struct of_device_id msm_geni_device_tbl[] = {
 			.data = (void *)&msm_geni_serial_hs_driver},
 	{},
 };
+MODULE_DEVICE_TABLE(of, msm_geni_device_tbl);
 
 static void msm_geni_serial_init_gsi(struct uart_port *uport)
 {
@@ -5331,17 +5386,6 @@ static int msm_geni_serial_get_irq_pinctrl(struct platform_device *pdev,
 		return PTR_ERR(dev_port->serial_rsc.geni_pinctrl);
 	}
 
-	if (!dev_port->is_console) {
-		if (IS_ERR_OR_NULL(pinctrl_lookup_state(dev_port->serial_rsc.geni_pinctrl,
-				PINCTRL_SHUTDOWN))) {
-			dev_info(&pdev->dev, "No Shutdown config specified\n");
-		} else {
-			dev_port->serial_rsc.geni_gpio_shutdown =
-			pinctrl_lookup_state(dev_port->serial_rsc.geni_pinctrl,
-							PINCTRL_SHUTDOWN);
-		}
-	}
-
 	dev_port->serial_rsc.geni_gpio_active =
 		pinctrl_lookup_state(dev_port->serial_rsc.geni_pinctrl,
 							PINCTRL_ACTIVE);
@@ -5366,6 +5410,19 @@ static int msm_geni_serial_get_irq_pinctrl(struct platform_device *pdev,
 	if (IS_ERR_OR_NULL(dev_port->serial_rsc.geni_gpio_sleep)) {
 		dev_err(&pdev->dev, "No sleep config specified!\n");
 		return PTR_ERR(dev_port->serial_rsc.geni_gpio_sleep);
+	}
+
+	if (!dev_port->is_console) {
+		if (IS_ERR_OR_NULL(pinctrl_lookup_state(dev_port->serial_rsc.geni_pinctrl,
+				PINCTRL_SHUTDOWN))) {
+			dev_warn(&pdev->dev, "No Shutdown config specified, use sleep config\n");
+			dev_port->serial_rsc.geni_gpio_shutdown =
+				  dev_port->serial_rsc.geni_gpio_sleep;
+		} else {
+			dev_port->serial_rsc.geni_gpio_shutdown =
+			pinctrl_lookup_state(dev_port->serial_rsc.geni_pinctrl,
+							PINCTRL_SHUTDOWN);
+		}
 	}
 
 	uport->irq = platform_get_irq(pdev, 0);
@@ -5776,6 +5833,10 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 		goto exit_geni_serial_probe;
 
 	msm_geni_serial_debug_init(uport, is_console);
+
+	/* Initialize the GSI mode */
+	msm_geni_serial_init_gsi(uport);
+
 	ret = msm_geni_serial_port_init(pdev, dev_port);
 	if (ret)
 		goto exit_geni_serial_probe;
@@ -5786,8 +5847,6 @@ static int msm_geni_serial_probe(struct platform_device *pdev)
 	dev_port->port_setup = false;
 
 	dev_port->uart_error = UART_ERROR_DEFAULT;
-	/* Initialize the GSI mode */
-	msm_geni_serial_init_gsi(uport);
 
 	/*
 	 * In abrupt kill scenarios, previous state of the uart causing runtime
@@ -5941,10 +6000,15 @@ static int msm_geni_serial_runtime_suspend(struct device *dev)
 			/* Flow on from UART only for In band sleep(IBS)
 			 * Avoid manual RFR FLOW ON for Out of band sleep(OBS)
 			 */
-			if (port->wakeup_byte && port->wakeup_irq)
+			if (port->wakeup_byte && port->wakeup_irq) {
+			/* Port is open; wakeup IRQ was received but no wakeup byte was
+			 * detected. Continue to suspend the driver.
+			 */
 				msm_geni_serial_allow_rx(port);
-			ret = -EBUSY;
-			goto exit_runtime_suspend;
+			} else {
+				ret = -EBUSY;
+				goto exit_runtime_suspend;
+			}
 		}
 	}
 	/*
@@ -5963,6 +6027,13 @@ static int msm_geni_serial_runtime_suspend(struct device *dev)
 			msm_geni_serial_allow_rx(port);
 		ret = -EBUSY;
 		goto exit_runtime_suspend;
+	}
+
+	if (port->xfer_mode == GENI_GPI_DMA &&
+	    !wait_for_completion_timeout(&port->xfer, msecs_to_jiffies(GSI_STOP_RX_TIMEOUT))) {
+		UART_LOG_DBG(port->ipc_log_pwr, dev,
+			     "%s: timeout for gsi cancel rx\n", __func__);
+		return -ETIMEDOUT;
 	}
 
 	geni_status = geni_read_reg(port->uport.membase, SE_GENI_STATUS);

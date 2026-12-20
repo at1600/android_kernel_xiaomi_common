@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2025, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 #define pr_fmt(fmt) "gic-router: %s: " fmt, __func__
 
@@ -36,6 +36,7 @@
 #define GIC_INTERRUPT_ROUTING_MODE	BIT(31)
 #define GICD_ICLAR2	0xE008
 #define GICD_SETCLASSR	0x28
+#define GICD_IROUTER 0x6000
 #define GICD_TYPER_1_OF_N	BIT(25)
 #define GICR_CTLR_DPG1NS	BIT(25)
 #define MAX_IRQS	1020U
@@ -79,38 +80,35 @@ struct gic_quirk {
 
 static struct dentry *debugfs_dir;
 static char debugfs_buf[NR_CPUS];
+static u64 cpu_mpidr_map[NR_CPUS];
 
-static int process_cpu_index(struct device_node *np, int cpu_index, int clss)
+static void get_cpu_mpidr(void *mpidr)
 {
-	struct device_node *dev_phandle;
-	const __be32 *reg;
-	u32 cpu_mpidr = 0;
+	*(uint64_t *)mpidr = read_cpuid_mpidr() & MPIDR_HWID_BITMASK;
+}
+
+static void get_cpu_mpidr_map(void)
+{
+	int i = 0, cpu;
+	u64 mpidr;
+
+	for_each_possible_cpu(cpu) {
+		smp_call_function_single(cpu, get_cpu_mpidr, &mpidr, true);
+		cpu_mpidr_map[i++] = mpidr;
+	}
+}
+
+static int process_cpu_index(int cpu_index, int clss)
+{
 	int ret;
 
-	dev_phandle = of_parse_phandle(np, "qcom,gic-cpulist", cpu_index);
-	if (!dev_phandle) {
-		pr_err("Invalid CPU index: %d\n", cpu_index);
-		return -EINVAL;
-	}
-	reg = of_get_property(dev_phandle, "reg", NULL);
-	if (!reg) {
-		pr_err("Failed to get reg property for CPU%d\n", cpu_index);
-		ret = -EINVAL;
-		goto dec_node;
-	}
-	cpu_mpidr = be32_to_cpu(reg[1]);
-	ret = qcom_scm_set_gic_cpuclass(cpu_mpidr, clss);
+	ret = qcom_scm_set_gic_cpuclass(cpu_mpidr_map[cpu_index], clss);
 	if (ret) {
-		pr_err("Runtime CPU configuration for GIC failed for CPU%d at address 0x%x\n",
-				cpu_index, cpu_mpidr);
+		pr_err("Runtime CPU configuration for GIC failed for CPU%d at address 0x%llx\n",
+				cpu_index, cpu_mpidr_map[cpu_index]);
 		ret = -EINVAL;
-		goto dec_node;
 	}
 
-	ret = 0;
-
-dec_node:
-	of_node_put(dev_phandle);
 	return ret;
 }
 
@@ -122,7 +120,6 @@ static ssize_t cpu_select_read(struct file *file, char __user *buf, size_t count
 static ssize_t cpu_select_write(struct file *file, const char __user *buf, size_t count,
 		loff_t *ppos)
 {
-	struct device_node *np = file->f_inode->i_private;
 	int num_cpus = cpumask_weight(cpu_possible_mask);
 	int valid_cpu_count = 0;
 	char *kbuf;
@@ -179,7 +176,7 @@ static ssize_t cpu_select_write(struct file *file, const char __user *buf, size_
 	for (i = 0; i < num_cpus; i++) {
 		if (valid_cpus[i] == 1 &&
 				!cpumask_test_cpu(i, &gic_routing_data.gic_routing_class0_cpus)) {
-			ret = process_cpu_index(np, i, 0);
+			ret = process_cpu_index(i, 0);
 			if (ret < 0) {
 				count = ret;
 				goto unlock;
@@ -188,7 +185,7 @@ static ssize_t cpu_select_write(struct file *file, const char __user *buf, size_
 			cpumask_clear_cpu(i, &gic_routing_data.gic_routing_class1_cpus);
 		} else if (valid_cpus[i] == -1 && cpumask_test_cpu(i, cpu_online_mask) &&
 				!cpumask_test_cpu(i, &gic_routing_data.gic_routing_class1_cpus)) {
-			ret = process_cpu_index(np, i, 1);
+			ret = process_cpu_index(i, 1);
 			if (ret < 0) {
 				count = ret;
 				goto unlock;
@@ -335,19 +332,32 @@ void gic_do_class_update_virtual(
 
 void gic_do_class_update_physical(
 		void __iomem *base, u32 irq,
-		bool is_class0, bool is_class1)
+		bool is_class0, bool is_class1, u64 *affinity)
 {
-	void __iomem *reg = base + GICD_ICLAR2 + (irq / 16) * 4;
 	int val, offset, class_bits_val = 0;
+	/* need enable IRM before set GICD_ICLARn register and affinity
+	 * already set BIT(31).
+	 */
+	void __iomem *reg = base + GICD_IROUTER + (irq + 32) * 8;
+
+	writel_relaxed(*affinity, reg);
+
+	/* set GICD_ICLARn register after enable IRM */
+	reg = base + GICD_ICLAR2 + (irq / 16) * 4;
 
 	if (is_class0)
 		class_bits_val = 0x2;
 	if (is_class1)
-		class_bits_val |= 0x1;
+		class_bits_val = 0x1;
+	if (is_class0 && is_class1)
+		class_bits_val = 0x0;
 
 	spin_lock(&gic_class_lock);
 	val = readl_relaxed(reg);
-	offset = (irq % 16) << 2;
+	/* in ICLARn register, each interrupt is represented by exactly 2 bits,
+	 * and 16 interrupts are packed into one 32‑bit register.
+	 */
+	offset = (irq % 16) << 1;
 	val &= ~(0x3 << offset);
 	val |= class_bits_val << offset;
 	writel_relaxed(val, reg);
@@ -357,14 +367,14 @@ void gic_do_class_update_physical(
 
 void gic_do_class_update(
 	void __iomem *base, u32 irq, bool is_class0,
-	bool is_class1)
+	bool is_class1, u64 *affinity)
 {
 	if (gic_routing_data.gic_is_virtual)
 		gic_do_class_update_virtual(base, irq + 32, is_class0,
 						 is_class1);
 	else
 		gic_do_class_update_physical(base, irq, is_class0,
-						  is_class1);
+						  is_class1, affinity);
 }
 
 /** IRQ Balancing Design
@@ -545,7 +555,7 @@ static void trace_gic_v3_set_affinity(void *unused, struct irq_data *d,
 	spin_unlock(&gic_class_lock);
 
 	if (need_class_update)
-		gic_do_class_update(base, irq, is_class0, is_class1);
+		gic_do_class_update(base, irq, is_class0, is_class1, affinity);
 
 	return;
 }
@@ -794,13 +804,15 @@ static int gic_intr_routing_probe(struct platform_device *pdev)
 	runtime_cpu_class_en = of_property_read_bool(pdev->dev.of_node,
 			"qcom,gic-runtime-cpu-class-en");
 
+	get_cpu_mpidr_map();
+
 	for (i = 0; i < cpus_len; i++) {
 		dev_phandle = of_parse_phandle(pdev->dev.of_node, "qcom,gic-class0-cpus", i);
 		if (dev_phandle) {
 			cpu = of_cpu_node_to_id(dev_phandle);
 			if (cpu >= 0) {
 				if (runtime_cpu_class_en) {
-					rc = process_cpu_index(pdev->dev.of_node, cpu, 0);
+					rc = process_cpu_index(cpu, 0);
 					if (rc < 0)
 						return rc;
 				}
@@ -824,7 +836,7 @@ static int gic_intr_routing_probe(struct platform_device *pdev)
 			cpu = of_cpu_node_to_id(dev_phandle);
 			if (cpu >= 0) {
 				if (runtime_cpu_class_en) {
-					rc = process_cpu_index(pdev->dev.of_node, cpu, 1);
+					rc = process_cpu_index(cpu, 1);
 					if (rc < 0)
 						return rc;
 				}
@@ -851,6 +863,7 @@ static int gic_intr_routing_probe(struct platform_device *pdev)
 
 	gic_routing_data.gic_affinity_cpuhp_state = rc;
 	pr_info("GIC Interrupt Routing Driver Registered\n");
+
 	return 0;
 }
 

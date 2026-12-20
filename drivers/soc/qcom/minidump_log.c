@@ -1189,6 +1189,8 @@ static void md_ipi_stop(void *unused, struct pt_regs *regs)
 	unsigned int cpu = smp_processor_id();
 
 	per_cpu(regs_before_stop, cpu) = *regs;
+	if (!oops_in_progress)
+		return;
 	dump_stack_minidump(regs->sp);
 }
 #endif
@@ -1589,6 +1591,7 @@ static void register_pstore_info(void)
 		paddr += size;
 	}
 
+#ifndef CONFIG_QCOM_MINIDUMP_FTRACE
 	ret = of_property_read_u32(node, "ftrace-size", &size);
 	if (!ret && size > 0) {
 		strscpy(md_entry.name, "KFTRACE", sizeof(md_entry.name));
@@ -1601,6 +1604,7 @@ static void register_pstore_info(void)
 
 		paddr += size;
 	}
+#endif /* CONFIG_QCOM_MINIDUMP_FTRACE */
 
 	ret = of_property_read_u32(node, "pmsg-size", &size);
 	if (!ret && size > 0) {

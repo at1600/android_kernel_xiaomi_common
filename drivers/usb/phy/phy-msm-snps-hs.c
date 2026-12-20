@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * Copyright (c) 2017-2021, The Linux Foundation. All rights reserved.
- * Copyright (c) 2022-2024, Qualcomm Innovation Center, Inc. All rights reserved.
+ * Copyright (c) Qualcomm Technologies, Inc. and/or its subsidiaries.
  */
 
 #include <linux/module.h>
@@ -83,7 +83,7 @@
 #define USB_HSPHY_3P3_HPM_LOAD			16000	/* uA */
 #define USB_HSPHY_3P3_VOL_FSHOST		3150000 /* uV */
 
-#define USB_HSPHY_1P8_VOL_MIN			1704000 /* uV */
+#define USB_HSPHY_1P8_VOL_MIN			1800000 /* uV */
 #define USB_HSPHY_1P8_VOL_MAX			1800000 /* uV */
 #define USB_HSPHY_1P8_HPM_LOAD			19000	/* uA */
 
@@ -673,7 +673,21 @@ suspend:
 			if (!phy->dpdm_enable && !eud_active) {
 				if (!(phy->phy.flags & EUD_SPOOF_DISCONNECT)) {
 					dev_dbg(uphy->dev, "turning off clocks/ldo\n");
-					if (!(phy->phy.flags & PHY_HOST_MODE)) {
+					/*
+					 * For fw managed devices, if the genpd virtual devices
+					 * are put, then the control goes to firmware which
+					 * manages the resources. With no EUD SPOOF DISCONNECT,
+					 * the control is passed down to firmware, which is not
+					 * aware of the INIT or suspend states, or the role of
+					 * USB.
+					 *
+					 * Hence, do not powerdown the PHY and let it be managed
+					 * via resources only. This way, we do not have to rely
+					 * on the role of DUT. and we can skip INIT for cable
+					 * disconnect and connect.
+					 */
+					if (!(phy->phy.flags & PHY_HOST_MODE)
+						&& !phy->fw_managed_pwr) {
 						msm_usb_write_readback(phy->base,
 							USB2_PHY_USB_PHY_PWRDOWN_CTRL,
 							PWRDOWN_B, 0);
@@ -762,6 +776,8 @@ static int msm_hsphy_dpdm_regulator_enable(struct regulator_dev *rdev)
 
 	dev_dbg(phy->phy.dev, "%s dpdm_enable:%d\n",
 				__func__, phy->dpdm_enable);
+
+	msm_hsphy_enable_clocks(phy, true);
 
 	if (phy->eud_enable_reg && readl_relaxed(phy->eud_enable_reg)) {
 		dev_err(phy->phy.dev, "eud is enabled\n");
@@ -926,28 +942,16 @@ static int msm_hsphy_probe(struct platform_device *pdev)
 	int ret = 0;
 
 	phy = devm_kzalloc(dev, sizeof(*phy), GFP_KERNEL);
-	if (!phy) {
-		ret = -ENOMEM;
-		goto err_ret;
-	}
+	if (!phy)
+		return dev_err_probe(dev, -ENOMEM, "alloc hsphy failed\n");
 
 	driver_data = of_device_get_match_data(dev);
 	phy->phy_priv_data = driver_data;
 	phy->phy.dev = dev;
-	res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
-						"hsusb_phy_base");
-	if (!res) {
-		dev_err(dev, "missing memory base resource\n");
-		ret = -ENODEV;
-		goto err_ret;
-	}
 
-	phy->base = devm_ioremap_resource(dev, res);
-	if (IS_ERR(phy->base)) {
-		dev_err(dev, "ioremap failed\n");
-		ret = -ENODEV;
-		goto err_ret;
-	}
+	phy->base = devm_platform_ioremap_resource_byname(pdev, "hsusb_phy_base");
+	if (IS_ERR(phy->base))
+		return dev_err_probe(dev, PTR_ERR(phy->base), "ioremap failed\n");
 
 	res = platform_get_resource_byname(pdev, IORESOURCE_MEM,
 							"phy_rcal_reg");
@@ -1065,15 +1069,9 @@ static int msm_hsphy_probe(struct platform_device *pdev)
 	phy->phy.set_power		= msm_hsphy_set_power;
 	phy->phy.type			= USB_PHY_TYPE_USB2;
 
-	ret = usb_add_phy_dev(&phy->phy);
-	if (ret)
-		return ret;
-
 	ret = msm_hsphy_regulator_init(phy);
-	if (ret) {
-		usb_remove_phy(&phy->phy);
-		return ret;
-	}
+	if (ret)
+		goto err_ret;
 
 	INIT_WORK(&phy->vbus_draw_work, msm_hsphy_vbus_draw_work);
 	msm_hsphy_create_debugfs(phy);
@@ -1088,7 +1086,8 @@ static int msm_hsphy_probe(struct platform_device *pdev)
 		msm_hsphy_enable_clocks(phy, true);
 	}
 
-	return 0;
+	/* Placed at the end to ensure the probe is complete */
+	ret = usb_add_phy_dev(&phy->phy);
 
 err_ret:
 	return ret;
