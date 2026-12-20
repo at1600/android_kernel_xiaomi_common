@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: GPL-2.0
+#
+# 原树缺 drivers/ntn/Kconfig（只有 drivers/ntn/p1/Kconfig），
+# 上层若 source "drivers/ntn/Kconfig" 会直接报 Kconfig 语法错误。
+# 这里转一手到 p1。
+
+source "drivers/ntn/p1/Kconfig"

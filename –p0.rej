@@ -1,0 +1,41 @@
+--- Makefile
++++ Makefile
+@@ -74,3 +74,7 @@ obj-$(CONFIG_MARVELL_CN10K_DPI)	+= mrvl_cn10k_dpi.o
+ obj-y				+= keba/
+ obj-$(CONFIG_UID_SYS_STATS)	+= uid_sys_stats.o
+ obj-$(CONFIG_PKVM_SMC_FILTER)  += pkvm-smc/
++
++# Xiaomi iorap2 / dio dma mapper
++obj-$(CONFIG_MI_IORAP)		+= iorap2/
++obj-y				+= dio_dma_mapper/
+--- Kconfig
++++ Kconfig
+@@ -928,6 +928,8 @@ config SCHED_PROXY_EXEC
+ 	  This option enables proxy execution, a mechanism for mutex-owning
+ 	  tasks to inherit the scheduling context of higher priority waiters.
+ 
++source "kernel/sched/walt/Kconfig"
++
+ endmenu
+ 
+ #
+--- Makefile
++++ Makefile
+@@ -34,3 +34,6 @@ obj-y += build_policy.o
+ obj-y += build_utility.o
+ obj-$(CONFIG_ANDROID_VENDOR_HOOKS) += vendor_hooks.o
+ obj-$(CONFIG_SCHED_RT_INVARIANT_TEST) += test_ksched_football.o
++
++# WALT（Window Assisted Load Tracking，小米/高通调度）
++obj-$(CONFIG_SCHED_WALT)	+= walt/
+--- Makefile
++++ Makefile
+@@ -45,7 +45,7 @@ sched-walt-y := \
+ 
+ # 条件成员（对应 modules.bzl 的 conditional_srcs）
+ sched-walt-$(CONFIG_SCHED_WALT_STATS) += sysctl_walt_stats.o
+-#sched-walt-$(CONFIG_SCHED_WALT_MIDPOINT) += midpoint.o
++sched-walt-$(CONFIG_SCHED_WALT_MIDPOINT) += midpoint.o
+ 
+ # WALT debug（preempt/irq 长延迟检测），独立开关，默认不编
+ obj-$(CONFIG_SCHED_WALT_DEBUG) += sched-walt-debug.o
