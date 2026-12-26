@@ -140,6 +140,13 @@ enum adios_batch_order {
 #define LM_OUTLIER_PERCENTILE     99
 #define LM_LAT_BUCKET_COUNT       64
 
+/* Period at which the latency-model timer folds samples into the model.
+ * The model itself only acts on a new batch every LM_INTERVAL_THRESHOLD ms,
+ * or every LM_SAMPLES_THRESHOLD samples, so a shorter period only buys
+ * extra timer wakeups and GFP_ATOMIC allocations on an otherwise idle CPU.
+ */
+#define LM_UPDATE_INTERVAL_MS      400
+
 #define ADIOS_PQ_LEVELS 2
 #define ADIOS_DL_TYPES  2
 #define ADIOS_BQ_PAGES  2
@@ -202,6 +209,9 @@ struct latency_model_params {
 struct latency_model {
 	spinlock_t update_lock;
 	struct latency_model_params __rcu *params;
+
+	// Weight of the samples sitting in the buckets, not folded in yet
+	atomic64_t pending;
 
 	// Per-CPU buckets to avoid lock contention on the completion path
 	struct lm_buckets __percpu *pcpu_buckets;
@@ -466,6 +476,7 @@ static void lm_reset_pcpu_buckets(struct latency_model *model) {
 	int cpu;
 	for_each_possible_cpu(cpu)
 		reset_buckets(per_cpu_ptr(model->pcpu_buckets, cpu));
+	atomic64_set(&model->pending, 0);
 }
 
 // Update the latency model parameters and statistics
@@ -473,6 +484,7 @@ static void latency_model_update(
 		struct adios_data *ad, struct latency_model *model) {
 	u64 now;
 	u64 small_weight, large_weight;
+	s64 pending;
 	bool time_elapsed;
 	bool small_processed = false, large_processed = false;
 	struct lm_buckets *aggr = ad->aggr_buckets;
@@ -487,6 +499,28 @@ static void latency_model_update(
 
 	old_params = rcu_dereference_protected(model->params,
 				lockdep_is_held(&model->update_lock));
+
+	pending = atomic64_read(&model->pending);
+
+	/*
+	 * Nothing the model would act on yet. Bail out before copying the
+	 * parameters and walking the per-CPU buckets: the buckets are plain
+	 * accumulators, so folding them can wait for either LM_INTERVAL_THRESHOLD
+	 * ms or LM_SAMPLES_THRESHOLD samples.
+	 *
+	 * The model is only skipped when there is nothing to learn (no pending
+	 * samples) or when it is already initialized and would not act on this
+	 * batch anyway. An uninitialized model with samples still bootstraps
+	 * immediately, exactly like before.
+	 */
+	if (pending < LM_SAMPLES_THRESHOLD &&
+	    old_params->last_update_jiffies +
+			msecs_to_jiffies(LM_INTERVAL_THRESHOLD) > jiffies &&
+	    (!pending || (old_params->base && old_params->slope))) {
+		spin_unlock_irqrestore(&model->update_lock, flags);
+		return;
+	}
+
 	new_params = kmemdup(old_params, sizeof(*new_params), GFP_ATOMIC);
 	if (!new_params) {
 		spin_unlock_irqrestore(&model->update_lock, flags);
@@ -535,6 +569,7 @@ static void latency_model_update(
 		small_processed = lm_update_small_buckets(model, new_params,
 			aggr->small_bucket, small_weight, !new_params->base);
 		memset(&aggr->small_bucket[0], 0, sizeof(aggr->small_bucket));
+		atomic64_sub(small_weight, &model->pending);
 	}
 	// Update large buckets
 	if (large_weight && (time_elapsed ||
@@ -542,6 +577,7 @@ static void latency_model_update(
 		large_processed = lm_update_large_buckets(model, new_params,
 			aggr->large_bucket, large_weight, !new_params->slope);
 		memset(&aggr->large_bucket[0], 0, sizeof(aggr->large_bucket));
+		atomic64_sub(large_weight, &model->pending);
 	}
 
 	// Update the base parameter if small bucket was processed
@@ -606,6 +642,7 @@ static void latency_model_input(struct adios_data *ad,
 		buckets->small_bucket[bucket_index].sum_of_weights += weight;
 		buckets->small_bucket[bucket_index].weighted_sum_latency +=
 			latency * weight;
+		atomic64_add(weight, &model->pending);
 
 		local_irq_restore(flags);
 
@@ -630,6 +667,7 @@ static void latency_model_input(struct adios_data *ad,
 			latency * weight;
 		buckets->large_bucket[bucket_index].weighted_sum_block_size +=
 			block_size * weight;
+		atomic64_add(weight, &model->pending);
 
 		local_irq_restore(flags);
 	}
@@ -1433,7 +1471,8 @@ static void adios_completed_request(struct request *rq, u64 now) {
 
 	latency_model_input(ad, &ad->latency_model[optype],
 		rd->block_size, latency, rd->pred_lat, weight);
-	timer_reduce(&ad->update_timer, jiffies + msecs_to_jiffies(100));
+	timer_reduce(&ad->update_timer,
+		jiffies + msecs_to_jiffies(LM_UPDATE_INTERVAL_MS));
 }
 
 // Clean up after a request is finished
@@ -1695,6 +1734,7 @@ static ssize_t adios_lat_model_##name##_store( \
 		return -EINVAL; \
 	sideload_latency_model(model, base, slope); \
 	reset_buckets(ad->aggr_buckets); \
+	atomic64_set(&model->pending, 0); \
 	return count; \
 } \
 static ssize_t adios_lat_target_##name##_show( \
@@ -1880,6 +1920,10 @@ static ssize_t adios_reset_lat_model_store(
 			sideload_latency_model(model, params[i][0], params[i][1]);
 		}
 	}
+	// Both modes above cleared the per-CPU buckets of the models they touch.
+	// Make sure the aggregate leftovers of every model are gone as well.
+	for (u8 i = 0; i < ADIOS_OPTYPES; i++)
+		atomic64_set(&ad->latency_model[i].pending, 0);
 	reset_buckets(ad->aggr_buckets);
 
 	return count;
