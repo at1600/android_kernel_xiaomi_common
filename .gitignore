@@ -189,3 +189,6 @@ git_fetch_and_checkout.sh
 
 # xiaomi hwid
 drivers/misc/hwid
+*.rej
+.zram-backup/
+.sakura-backup/

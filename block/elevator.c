@@ -561,19 +561,40 @@ static inline bool elv_support_iosched(struct request_queue *q)
  */
 static struct elevator_type *elevator_get_default(struct request_queue *q)
 {
+#if defined(CONFIG_MQ_IOSCHED_SAKURA_DEFAULT) || defined(CONFIG_MQ_IOSCHED_DEFAULT_ADIOS)
+	struct elevator_type *e = NULL;
+#endif
+
 	if (q->tag_set->flags & BLK_MQ_F_NO_SCHED_BY_DEFAULT)
 		return NULL;
 
-#ifdef CONFIG_MQ_IOSCHED_DEFAULT_ADIOS
-	return elevator_find_get("adios");
-#else // !CONFIG_MQ_IOSCHED_DEFAULT_ADIOS
-
+	/*
+	 * Multi-queue devices keep the kernel default, i.e. no scheduler.
+	 * This guard must stay outside of the per-scheduler #ifdef blocks
+	 * below; folding it inside makes a default scheduler get forced
+	 * onto every queue, including ones that are meant to run passthrough.
+	 */
 	if (q->nr_hw_queues != 1 &&
 	    !blk_mq_is_shared_tags(q->tag_set->flags))
 		return NULL;
 
+#ifdef CONFIG_MQ_IOSCHED_SAKURA_DEFAULT
+	if (!blk_queue_is_zoned(q)) {
+		e = elevator_find_get("sakura");
+		if (e)
+			return e;
+	}
+#endif
+
+#ifdef CONFIG_MQ_IOSCHED_DEFAULT_ADIOS
+	if (!blk_queue_is_zoned(q)) {
+		e = elevator_find_get("adios");
+		if (e)
+			return e;
+	}
+#endif
+
 	return elevator_find_get("mq-deadline");
-#endif // !CONFIG_MQ_IOSCHED_DEFAULT_ADIOS
 }
 
 /*

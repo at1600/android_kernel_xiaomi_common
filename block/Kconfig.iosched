@@ -30,6 +30,21 @@ config MQ_IOSCHED_DEFAULT_ADIOS
 	help
 	  Enable the ADIOS I/O scheduler as the default scheduler for MQ I/O.
 
+config MQ_IOSCHED_SAKURA
+	bool "sakura flash I/O scheduler"
+	depends on 64BIT
+	help
+	  Bounded read preference with completion-driven write admission.
+	  Ported from Nezuko-Kernel-SM8850-45273 (GPL-2.0-only).
+
+config MQ_IOSCHED_SAKURA_DEFAULT
+	bool "Use sakura as the default I/O scheduler"
+	depends on MQ_IOSCHED_SAKURA
+	default n
+	help
+	  Use sakura for non-zoned single-queue devices. Multi-queue devices
+	  keep the kernel default (none).
+
 config IOSCHED_BFQ
 	tristate "BFQ I/O scheduler"
 	select BLK_ICQ
