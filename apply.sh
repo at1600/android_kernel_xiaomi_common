@@ -1,95 +1,48 @@
 #!/usr/bin/env bash
-# MIUI zram 融合补丁 —— 应用/预演/自检/回滚
-# 用法:
-#   ./apply.sh            # 预演（不写入）
-#   ./apply.sh -y         # 应用
-#   ./apply.sh -s         # 只跑了自检
-#   ./apply.sh --rollback # 回滚到最近一次备份
-set -uo pipefail
-
-HERE="$(cd "$(dirname "$0")" && pwd)"
+# zram 默认算法内核修补：应用 / 预演 / 回滚
+# 用法: ./apply.sh [-s 预演] [-y 应用] [--rollback]
+set -euo pipefail
 TREE="${KERNEL_TREE:-$HOME/android_kernel_xiaomi_common}"
-STAMP="$(date +%Y%m%d-%H%M%S)"
-BK="$TREE/.miui-zram-backup/$STAMP"
-FILES=(drivers/block/zram/zram_drv.c drivers/block/zram/zram_drv.h)
+HERE="$(cd "$(dirname "$0")" && pwd)"
+P="$HERE/patches/zram-default-comp-fix.patch"
+BK="$TREE/.zram-defcomp-backup"
+Y=$'\e[33m'; G=$'\e[32m'; R=$'\e[31m'; N=$'\e[0m'
+[ -f "$P" ] || { echo "${R}缺 $P${N}"; exit 1; }
+cd "$TREE"
 
-R=$'\e[31m'; G=$'\e[32m'; Y=$'\e[33m'; N=$'\e[0m'
-ok(){ echo "${G}✔${N} $*"; }
-no(){ echo "${R}✘${N} $*"; FAIL=$((FAIL+1)); }
-warn(){ echo "${Y}!${N} $*"; }
+show(){ echo "${Y}--- 目标文件当前状态 ---${N}"
+  grep -n 'default "lzo-rle"$\|default "unset-value"' drivers/block/zram/Kconfig || true
+  grep -n 'CONFIG_ZRAM_DEF_COMP_LZORLE' arch/arm64/configs/gki_defconfig || echo "  (defconfig 未声明 ZRAM_DEF_COMP)"
+  grep -n 'zcomp_available_algorithm(default_compressor)' drivers/block/zram/zram_drv.c || echo "  (zram_drv.c 无运行期兜底)"; }
 
-[ -d "$TREE/drivers/block/zram" ] || { echo "${R}✘ 找不到内核树: $TREE${N}"; exit 1; }
-
-check(){
-  FAIL=0
-  local C="$TREE/drivers/block/zram/zram_drv.c" H="$TREE/drivers/block/zram/zram_drv.h"
-  echo "── 自检 ($TREE) ──"
-
-  grep -q 'ZRAM_COMPRESS_LOW,' "$H" && ok "h: ZRAM_COMPRESS_LOW 已入 enum" || no "h: 缺 ZRAM_COMPRESS_LOW"
-  grep -q 'ZRAM_WB_IDLE_SHIFT	(__NR_ZRAM_PAGEFLAGS)' "$H" && ok "h: ZRAM_WB_IDLE_SHIFT 紧接 __NR_ZRAM_PAGEFLAGS" || no "h: ZRAM_WB_IDLE_SHIFT 异常"
-  grep -q 'lowratio_pages' "$H" && ok "h: stats.lowratio_pages" || no "h: 缺 lowratio_pages"
-
-  for f in zram_get_idle_count zram_set_idle_count zram_inc_idle_count zram_clear_idle_count; do
-    grep -q "static inline.*$f" "$C" && ok "c: $f 定义" || no "c: $f 未定义"
-  done
-
-  grep -q 'zram_clear_idle_count(zram, index);' "$C" && ok "c: 读页清零计数" || no "c: 读页未清零计数"
-  grep -q 'zram_inc_idle_count(zram, index);' "$C" && ok "c: mark_idle 累加计数" || no "c: mark_idle 未累加"
-
-  grep -q 'static unsigned int glow_compress_ratio = 50;' "$C" && ok "c: glow_compress_ratio=50" || no "c: glow_compress_ratio 缺"
-  grep -q 'zram_set_flag(zram, index, ZRAM_COMPRESS_LOW);' "$C" && ok "c: 写路径打 LOW 标记" || no "c: 写路径缺 LOW 标记"
-
-  grep -q '&dev_attr_low_compress_ratio.attr,' "$C" && ok "c: low_compress_ratio 已注册" || no "c: low_compress_ratio 未注册"
-  grep -q '&dev_attr_idle_stat.attr,' "$C" && ok "c: idle_stat 已注册" || no "c: idle_stat 未注册"
-  grep -q '&dev_attr_new_stat.attr,' "$C" && ok "c: new_stat 已注册" || no "c: new_stat 未注册"
-
-  local n; n=$(awk '/static ssize_t mm_stat_show/,/^}/' "$C" | grep -o '%8' | wc -l)
-  [ "$n" -eq 10 ] && ok "c: mm_stat 输出 10 列" || no "c: mm_stat 列数=$n (应 10)"
-
-  grep -q 'ZRAM_WB_IDLE_MAX >= (1U << ZRAM_WB_IDLE_BITS_LEN)' "$C" && ok "c: BUILD_BUG_ON 位宽保护" || no "c: 缺 BUILD_BUG_ON"
-
-  python3 - "$C" <<'PY'
-import re,sys
-s=open(sys.argv[1]).read()
-t=re.sub(r'/\*.*?\*/','',s,flags=re.S); t=re.sub(r'//[^\n]*','',t)
-t=re.sub(r'"(\\.|[^"\\])*"','""',t); t=re.sub(r"'(\\.|[^'\\])*'","''",t)
-b,p,k=t.count('{')-t.count('}'),t.count('(')-t.count(')'),t.count('[')-t.count(']')
-print("✔ 括号平衡" if (b,p,k)==(0,0,0) else f"✘ 括号不平衡 brace={b} paren={p} brack={k}")
-sys.exit(0 if (b,p,k)==(0,0,0) else 1)
-PY
-  [ $? -ne 0 ] && FAIL=$((FAIL+1))
-
+case "${1:--s}" in
+-s|--dry)
+  echo "预演：只检查能否干净应用"
+  if git apply --check "$P" 2>/dev/null; then
+    echo "${G}可干净应用（当前是未打补丁状态）${N}"
+  elif git apply --check -R "$P" 2>/dev/null; then
+    echo "${Y}当前已经是打过补丁的状态，无需重复应用${N}"
+  else
+    echo "${R}既不能正向也不能反向应用 → 文件被别处改过，需手工核对${N}"; exit 1
+  fi
+  show ;;
+-y|--apply)
+  if git apply --check "$P" 2>/dev/null; then
+    mkdir -p "$BK"; cp -a "$TREE"/{drivers/block/zram/Kconfig,drivers/block/zram/zram_drv.c,arch/arm64/configs/gki_defconfig} "$BK"/ 2>/dev/null || true
+    git apply "$P"
+    echo "${G}已应用${N}"
+  elif git apply --check -R "$P" 2>/dev/null; then
+    echo "${Y}已经是打过补丁的状态，跳过${N}"
+  else
+    echo "${R}既不能正向也不能反向应用，请手工核对${N}"; exit 1; fi
+  show
   echo
-  if [ $FAIL -eq 0 ]; then echo "${G}全部通过（12 项）${N}"; else echo "${R}$FAIL 项失败${N}"; fi
-  return $FAIL
-}
-
-case "${1:-}" in
-  -s|--check) check; exit $? ;;
-  --rollback)
-    LAST=$(ls -1d "$TREE/.miui-zram-backup"/*/ 2>/dev/null | sort | tail -1)
-    [ -n "$LAST" ] || { echo "${R}✘ 没有备份可回滚${N}"; exit 1; }
-    for f in "${FILES[@]}"; do
-      [ -f "$LAST/$f" ] && cp -av "$LAST/$f" "$TREE/$f"
-    done
-    echo "${G}已回滚到 $LAST${N}"; exit 0 ;;
-  -y|--yes)
-    mkdir -p "$BK/drivers/block/zram"
-    for f in "${FILES[@]}"; do cp -av "$TREE/$f" "$BK/$f"; done
-    echo "${G}备份 → $BK${N}"
-    for f in "${FILES[@]}"; do
-      cp -v "$HERE/files/$f" "$TREE/$f"
-    done
-    echo; check ;;
-  *)
-    echo "${Y}预演模式（不写入）${N}"
-    for f in "${FILES[@]}"; do
-      echo "── $f ──"
-      diff -u "$TREE/$f" "$HERE/files/$f" | head -40 || true
-      echo
-    done
-    echo "确认无误后执行: ./apply.sh -y"
-    echo "应用后自检:     ./apply.sh -s"
-    echo "回滚:           ./apply.sh --rollback"
-    ;;
+  echo "${Y}重编：${N}make ARCH=arm64 ... （zram 相关 .o 会重编）"
+  echo "回滚: $0 --rollback" ;;
+--rollback)
+  if git apply --check -R "$P" 2>/dev/null; then git apply -R "$P"; echo "${G}已回滚${N}"
+  elif [ -d "$BK" ]; then cp -a "$BK"/Kconfig "$TREE/drivers/block/zram/"; cp -a "$BK"/zram_drv.c "$TREE/drivers/block/zram/"; cp -a "$BK"/gki_defconfig "$TREE/arch/arm64/configs/"; echo "${G}已用备份回滚${N}"
+  else echo "${R}无法回滚${N}"; exit 1; fi
+  show ;;
+*) echo "用法: $0 [-s|-y|--rollback]"; exit 1 ;;
 esac

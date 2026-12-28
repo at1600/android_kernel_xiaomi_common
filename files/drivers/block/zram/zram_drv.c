@@ -3885,6 +3885,34 @@ static int __init zram_init(void)
 		return -EBUSY;
 	}
 
+	/*
+	 * CONFIG_ZRAM_DEF_COMP 在没有选中任何 CONFIG_ZRAM_DEF_COMP_* 时会
+	 * 落到 Kconfig 的兜底值。校验该算法确实编进来了，否则下面创建
+	 * 设备时 comp_algorithm_set() 会写入一个后端找不到的名字，
+	 * 用户一写 disksize 就 -EINVAL，zram 等于废设备。
+	 * 逐级回退：lz4 -> lzo-rle -> lzo。
+	 */
+	if (!zcomp_available_algorithm(default_compressor)) {
+		static const char *const fb[] = { "lz4", "lzo-rle", "lzo" };
+		const char *pick = NULL;
+		int i;
+
+		for (i = 0; i < ARRAY_SIZE(fb); i++) {
+			if (zcomp_available_algorithm(fb[i])) {
+				pick = fb[i];
+				break;
+			}
+		}
+		if (pick) {
+			pr_warn("zram: default compressor \"%s\" unavailable, using \"%s\"\n",
+				default_compressor, pick);
+			default_compressor = pick;
+		} else {
+			pr_err("zram: no usable compressor backend, default \"%s\"\n",
+			       default_compressor);
+		}
+	}
+
 	while (num_devices != 0) {
 		mutex_lock(&zram_index_mutex);
 		ret = zram_add();
