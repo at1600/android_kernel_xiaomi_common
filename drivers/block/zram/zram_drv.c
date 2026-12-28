@@ -53,6 +53,14 @@ static unsigned int num_devices = 1;
  */
 static size_t huge_class_size;
 
+/*
+ * MIUI: threshold of "low compression ratio" pages, ported from
+ * MiCode tanzanite-w-oss (6.12.30). A page whose compression ratio
+ * ((PAGE_SIZE - comp_len) * 100 / PAGE_SIZE) is below this value is
+ * marked ZRAM_COMPRESS_LOW and becomes a writeback candidate.
+ */
+static unsigned int glow_compress_ratio = 50;
+
 static const struct block_device_operations zram_devops;
 
 static void zram_free_page(struct zram *zram, size_t index);
@@ -92,6 +100,56 @@ static unsigned long zram_get_handle(struct zram *zram, u32 index)
 static void zram_set_handle(struct zram *zram, u32 index, unsigned long handle)
 {
 	zram->table[index].handle = handle;
+}
+
+/*
+ * MIUI idle counter, ported from MiCode tanzanite-w-oss (6.12.30).
+ * Packed in the top 4 bits of zram_table_entry.flags, above every
+ * zram_pageflag. Cleared on access, incremented by mark_idle() so the
+ * value means "how many idle passes this page survived".
+ */
+static inline unsigned int zram_get_idle_count(struct zram *zram, u32 index)
+{
+	unsigned int flags = zram->table[index].flags;
+
+	if (flags & BIT(ZRAM_COMPRESS_LOW))
+		return (flags >> ZRAM_WB_IDLE_SHIFT) &
+		       ((1U << ZRAM_WB_IDLE_BITS_LEN) - 1);
+
+	return 0;
+}
+
+static inline void zram_set_idle_count(struct zram *zram, u32 index,
+				       unsigned int cnt)
+{
+	unsigned int flags;
+
+	if (!(zram->table[index].flags & BIT(ZRAM_COMPRESS_LOW)))
+		return;
+
+	if (cnt > ZRAM_WB_IDLE_MAX)
+		cnt = ZRAM_WB_IDLE_MAX;
+
+	flags = zram->table[index].flags &
+		~(((1U << ZRAM_WB_IDLE_BITS_LEN) - 1) << ZRAM_WB_IDLE_SHIFT);
+	flags |= cnt << ZRAM_WB_IDLE_SHIFT;
+	zram->table[index].flags = flags;
+}
+
+static inline void zram_inc_idle_count(struct zram *zram, u32 index)
+{
+	unsigned int idle_count = zram_get_idle_count(zram, index);
+
+	if (idle_count < ZRAM_WB_IDLE_MAX)
+		zram_set_idle_count(zram, index, idle_count + 1);
+}
+
+static inline void zram_clear_idle_count(struct zram *zram, u32 index)
+{
+	unsigned int flags = zram->table[index].flags;
+
+	flags &= ~(((1U << ZRAM_WB_IDLE_BITS_LEN) - 1) << ZRAM_WB_IDLE_SHIFT);
+	zram->table[index].flags = flags;
 }
 
 /* flag operations require table entry bit_spin_lock() being held */
@@ -180,6 +238,7 @@ static void zram_accessed(struct zram *zram, u32 index)
 {
 	zram_clear_flag(zram, index, ZRAM_IDLE);
 	zram_clear_flag(zram, index, ZRAM_PP_SLOT);
+	zram_clear_idle_count(zram, index);
 #ifdef CONFIG_ZRAM_TRACK_ENTRY_ACTIME
 	zram->table[index].ac_time = ktime_get_boottime();
 #endif
@@ -398,10 +457,17 @@ static void mark_idle(struct zram *zram, ktime_t cutoff)
 		is_idle = !cutoff ||
 			ktime_after(cutoff, zram->table[index].ac_time);
 #endif
-		if (is_idle)
+		if (is_idle) {
 			zram_set_flag(zram, index, ZRAM_IDLE);
-		else
+			/*
+			 * MIUI: only low-ratio pages are worth writeback,
+			 * so only they accumulate the idle counter.
+			 */
+			if (zram_test_flag(zram, index, ZRAM_COMPRESS_LOW))
+				zram_inc_idle_count(zram, index);
+		} else {
 			zram_clear_flag(zram, index, ZRAM_IDLE);
+		}
 		zram_slot_unlock(zram, index);
 	}
 }
@@ -2268,7 +2334,7 @@ static ssize_t mm_stat_show(struct device *dev,
 	max_used = atomic_long_read(&zram->stats.max_used_pages);
 
 	ret = scnprintf(buf, PAGE_SIZE,
-			"%8llu %8llu %8llu %8lu %8ld %8llu %8lu %8llu %8llu\n",
+			"%8llu %8llu %8llu %8lu %8ld %8llu %8lu %8llu %8llu %8llu\n",
 			orig_size << PAGE_SHIFT,
 			(u64)atomic64_read(&zram->stats.compr_data_size),
 			mem_used << PAGE_SHIFT,
@@ -2277,7 +2343,8 @@ static ssize_t mm_stat_show(struct device *dev,
 			(u64)atomic64_read(&zram->stats.same_pages),
 			atomic_long_read(&pool_stats.pages_compacted),
 			(u64)atomic64_read(&zram->stats.huge_pages),
-			(u64)atomic64_read(&zram->stats.huge_pages_since));
+			(u64)atomic64_read(&zram->stats.huge_pages_since),
+			(u64)atomic64_read(&zram->stats.lowratio_pages));
 	up_read(&zram->init_lock);
 
 	return ret;
@@ -2320,6 +2387,94 @@ static ssize_t debug_stat_show(struct device *dev,
 
 	return ret;
 }
+
+/*
+ * MIUI low-compression-ratio threshold. Pages compressing worse than
+ * this ratio are ZRAM_COMPRESS_LOW and become writeback candidates.
+ * Runtime tunable: echo 40 > /sys/block/zram0/low_compress_ratio
+ */
+static ssize_t low_compress_ratio_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return scnprintf(buf, PAGE_SIZE, "%u\n", glow_compress_ratio);
+}
+
+static ssize_t low_compress_ratio_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t len)
+{
+	unsigned int val;
+
+	if (kstrtouint(buf, 10, &val))
+		return -EINVAL;
+
+	glow_compress_ratio = val;
+
+	return len;
+}
+
+static DEVICE_ATTR_RW(low_compress_ratio);
+
+/*
+ * MIUI idle / new page histogram, ported from tanzanite-w-oss (6.12.30).
+ * idle_stat prints, for idle_count 1..ZRAM_WB_IDLE_MAX, how many
+ * low-ratio pages sit at that coldness. new_stat prints the same for
+ * pages never marked idle (count == 0).
+ */
+static ssize_t get_idle_or_new_pages(struct zram *zram, char *buf, const bool idle)
+{
+	unsigned long index, nr_pages = zram->disksize >> PAGE_SHIFT;
+	unsigned long pages_nr[ZRAM_WB_IDLE_MAX + 1] = { 0 };
+	unsigned int max_idle_count = idle ? ZRAM_WB_IDLE_MAX : 0;
+	unsigned int min_idle_count = idle ? 1 : 0;
+	unsigned int idle_count, i;
+	ssize_t ret = -EINVAL;
+	size_t off = 0;
+
+	down_read(&zram->init_lock);
+
+	if (!init_done(zram))
+		goto out;
+
+	for (index = 0; index < nr_pages; index++) {
+		zram_slot_lock(zram, index);
+
+		if (zram_get_obj_size(zram, index) &&
+		    zram_test_flag(zram, index, ZRAM_COMPRESS_LOW) &&
+		    !zram_test_flag(zram, index, ZRAM_WB) &&
+		    !zram_test_flag(zram, index, ZRAM_PP_SLOT)) {
+			idle_count = zram_get_idle_count(zram, index);
+			if (idle_count <= max_idle_count)
+				pages_nr[idle_count]++;
+		}
+
+		zram_slot_unlock(zram, index);
+	}
+
+	for (i = min_idle_count; i <= max_idle_count; i++)
+		off += scnprintf(buf + off, PAGE_SIZE - off, "%lu ", pages_nr[i]);
+	if (off)
+		buf[off - 1] = '\n';
+	ret = off;
+
+out:
+	up_read(&zram->init_lock);
+	return ret;
+}
+
+static ssize_t idle_stat_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return get_idle_or_new_pages(dev_to_zram(dev), buf, true);
+}
+
+static ssize_t new_stat_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	return get_idle_or_new_pages(dev_to_zram(dev), buf, false);
+}
+
+static DEVICE_ATTR_RO(idle_stat);
+static DEVICE_ATTR_RO(new_stat);
 
 static DEVICE_ATTR_RO(io_stat);
 static DEVICE_ATTR_RO(mm_stat);
@@ -2674,6 +2829,16 @@ out:
 	}  else {
 		zram_set_handle(zram, index, handle);
 		zram_set_obj_size(zram, index, comp_len);
+
+		/*
+		 * MIUI: tag pages whose compression ratio is below the
+		 * target as writeback candidates.
+		 */
+		if ((100 * (PAGE_SIZE - comp_len) / PAGE_SIZE) <
+		    glow_compress_ratio) {
+			zram_set_flag(zram, index, ZRAM_COMPRESS_LOW);
+			atomic64_inc(&zram->stats.lowratio_pages);
+		}
 	}
 	zram_slot_unlock(zram, index);
 
@@ -3452,6 +3617,9 @@ static struct attribute *zram_disk_attrs[] = {
 #endif
 	&dev_attr_io_stat.attr,
 	&dev_attr_mm_stat.attr,
+	&dev_attr_idle_stat.attr,
+	&dev_attr_new_stat.attr,
+	&dev_attr_low_compress_ratio.attr,
 #ifdef CONFIG_ZRAM_WRITEBACK
 	&dev_attr_bd_stat.attr,
 #endif
@@ -3692,6 +3860,9 @@ static int __init zram_init(void)
 	int ret;
 
 	BUILD_BUG_ON(__NR_ZRAM_PAGEFLAGS > sizeof(zram_te.flags) * 8);
+	BUILD_BUG_ON(ZRAM_WB_IDLE_SHIFT + ZRAM_WB_IDLE_BITS_LEN >
+		     sizeof(zram_te.flags) * 8);
+	BUILD_BUG_ON(ZRAM_WB_IDLE_MAX >= (1U << ZRAM_WB_IDLE_BITS_LEN));
 
 	ret = cpuhp_setup_state_multi(CPUHP_ZCOMP_PREPARE, "block/zram:prepare",
 				      zcomp_cpu_up_prepare, zcomp_cpu_dead);
