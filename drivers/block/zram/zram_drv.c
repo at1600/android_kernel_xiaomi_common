@@ -3893,7 +3893,7 @@ static int __init zram_init(void)
 	 * 逐级回退：lz4 -> lzo-rle -> lzo。
 	 */
 	if (!zcomp_available_algorithm(default_compressor)) {
-		static const char *const fb[] = { "lz4", "lzo-rle", "lzo" };
+		static const char *const fb[] = { "lz4", "zstd", "lzo-rle", "lzo" };
 		const char *pick = NULL;
 		int i;
 

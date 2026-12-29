@@ -3890,10 +3890,10 @@ static int __init zram_init(void)
 	 * 落到 Kconfig 的兜底值。校验该算法确实编进来了，否则下面创建
 	 * 设备时 comp_algorithm_set() 会写入一个后端找不到的名字，
 	 * 用户一写 disksize 就 -EINVAL，zram 等于废设备。
-	 * 逐级回退：lz4 -> lzo-rle -> lzo。
+	 * 逐级回退：lzo-rle -> lz4 -> lzo。
 	 */
 	if (!zcomp_available_algorithm(default_compressor)) {
-		static const char *const fb[] = { "lz4", "lzo-rle", "lzo" };
+		static const char *const fb[] = { "lzo-rle", "lz4", "lzo" };
 		const char *pick = NULL;
 		int i;
 

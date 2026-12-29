@@ -2,7 +2,7 @@
 # zram 默认算法内核修补：应用 / 预演 / 回滚
 # 用法: ./apply.sh [-s 预演] [-y 应用] [--rollback]
 set -euo pipefail
-TREE="${KERNEL_TREE:-$HOME/android_kernel_xiaomi_common}"
+TREE="${KERNEL_TREE=/android_kernel_xiaomi_common}"
 HERE="$(cd "$(dirname "$0")" && pwd)"
 P="$HERE/patches/zram-default-comp-fix.patch"
 BK="$TREE/.zram-defcomp-backup"

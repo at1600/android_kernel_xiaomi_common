@@ -59,7 +59,7 @@ config ZRAM_BACKEND_LZO
 
 choice
 	prompt "Default zram compressor"
-	default ZRAM_DEF_COMP_LZ4
+	default ZRAM_DEF_COMP_LZORLE
 	depends on ZRAM
 
 config ZRAM_DEF_COMP_LZORLE
@@ -102,11 +102,7 @@ config ZRAM_DEF_COMP
 	default "zstd" if ZRAM_DEF_COMP_ZSTD
 	default "deflate" if ZRAM_DEF_COMP_DEFLATE
 	default "842" if ZRAM_DEF_COMP_842
-	# 兜底值必须是真实算法名。原来写 "unset-value"，
-	# defconfig 未选任何 ZRAM_DEF_COMP_* 时内核拿到的默认算法
-	# 名不存在，zram 初始化直接失败。这里兜底到 lz4：
-	# 解压最快、CPU 占用最低，适合低功耗场景。
-	default "lz4"
+	default "unset-value"
 
 config ZRAM_WRITEBACK
        bool "Write back incompressible or idle page to backing device"
