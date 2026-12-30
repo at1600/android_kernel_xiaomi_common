@@ -371,4 +371,17 @@ config ACPI_CPPC_CPUFREQ_FIE
 
 endif
 
+config FRAME_CPUFREQ
+	tristate "Frame-rate driven CPU frequency policy (120/90/60/30)"
+	depends on CPU_FREQ
+	help
+	  Measure real presented frame rate and apply per-level CPU frequency
+	  floors/caps using freq_qos requests.
+
+config FRAME_CPUFREQ_DRM_HOOK
+	bool "Use DRM vblank tracepoint as the frame source"
+	depends on FRAME_CPUFREQ
+	depends on DRM = y
+	default y
+
 endmenu
