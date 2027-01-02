@@ -862,14 +862,14 @@ static void shmem_delete_from_page_cache(struct folio *folio, void *radswap)
 }
 
 /*
- * Remove a swap entry or swapin-error marker wholly within [index, end].
- * Return whether it was removed, counting freed swap pages in nr_swaps_freed.
+ * Remove swap entry from page cache, free the swap and its page cache. Returns
+ * the number of pages being freed. 0 means entry not found in XArray (0 pages
+ * being freed).
  */
-static bool shmem_free_swap(struct address_space *mapping,
-		pgoff_t index, pgoff_t end, void *radswap, long *nr_swaps_freed)
+static long shmem_free_swap(struct address_space *mapping,
+			    pgoff_t index, pgoff_t end, void *radswap)
 {
 	XA_STATE(xas, &mapping->i_pages, index);
-	const swp_entry_t swp = radix_to_swp_entry(radswap);
 	unsigned int nr_pages = 0;
 	pgoff_t base;
 	void *entry;
@@ -886,11 +886,8 @@ static bool shmem_free_swap(struct address_space *mapping,
 	}
 	xas_unlock_irq(&xas);
 
-	/* A swapin-error marker holds no swap slot, so just drop it. */
-	if (nr_pages && !non_swap_entry(swp)) {
-		free_swap_and_cache_nr(swp, nr_pages);
-		*nr_swaps_freed += nr_pages;
-	}
+	if (nr_pages)
+		free_swap_and_cache_nr(radix_to_swp_entry(radswap), nr_pages);
 
 	return nr_pages;
 }
@@ -983,10 +980,12 @@ void shmem_unlock_mapping(struct address_space *mapping)
 
 static struct folio *shmem_get_partial_folio(struct inode *inode, pgoff_t index)
 {
-	const gfp_t gfp = mapping_gfp_mask(inode->i_mapping);
 	struct folio *folio;
 
-retry:
+	/*
+	 * At first avoid shmem_get_folio(,,,SGP_READ): that fails
+	 * beyond i_size, and reports fallocated folios as holes.
+	 */
 	folio = filemap_get_entry(inode->i_mapping, index);
 	if (!folio)
 		return folio;
@@ -997,14 +996,13 @@ retry:
 		/* The folio has been swapped out */
 		folio_unlock(folio);
 		folio_put(folio);
-		goto retry;
 	}
 	/*
-	 * Truncation can look up a large swap entry at or beyond i_size.
-	 * Swap it in directly to bypass the size check in shmem_get_folio().
+	 * But read a folio back from swap if any of it is within i_size
+	 * (although in some cases this is just a waste of time).
 	 */
-	if (shmem_swapin_folio(inode, index, &folio, SGP_READ, gfp, NULL, NULL) == -EEXIST)
-		goto retry;
+	folio = NULL;
+	shmem_get_folio(inode, index, 0, &folio, SGP_READ);
 	return folio;
 }
 
@@ -1043,8 +1041,8 @@ static void shmem_undo_range(struct inode *inode, loff_t lstart, loff_t lend,
 			if (xa_is_value(folio)) {
 				if (unfalloc)
 					continue;
-				shmem_free_swap(mapping, indices[i], end - 1,
-						folio, &nr_swaps_freed);
+				nr_swaps_freed += shmem_free_swap(mapping, indices[i],
+								  end - 1, folio);
 				continue;
 			}
 
@@ -1054,7 +1052,7 @@ static void shmem_undo_range(struct inode *inode, loff_t lstart, loff_t lend,
 		}
 		folio_batch_remove_exceptionals(&fbatch);
 		folio_batch_release(&fbatch);
-		cond_resched_tasks_rcu_qs();
+		cond_resched();
 	}
 
 	/*
@@ -1095,7 +1093,7 @@ whole_folios:
 
 	index = start;
 	while (index < end) {
-		cond_resched_tasks_rcu_qs();
+		cond_resched();
 
 		if (!find_get_entries(mapping, &index, end - 1, &fbatch,
 				indices)) {
@@ -1111,31 +1109,32 @@ whole_folios:
 
 			if (xa_is_value(folio)) {
 				int order;
+				long swaps_freed;
 
 				if (unfalloc)
 					continue;
-				if (!shmem_free_swap(mapping, indices[i], end - 1,
-						     folio, &nr_swaps_freed)) {
+				swaps_freed = shmem_free_swap(mapping, indices[i],
+							      end - 1, folio);
+				if (!swaps_freed) {
 					pgoff_t base = indices[i];
 
 					order = shmem_confirm_swap(mapping, indices[i],
 								   radix_to_swp_entry(folio));
 					/*
-					 * Skip boundary entries when restarting
-					 * the scan to avoid endless loops after
-					 * swapin failure.
+					 * If found a large swap entry cross the end or start
+					 * border, skip it as the truncate_inode_partial_folio
+					 * above should have at least zerod its content once.
 					 */
 					if (order > 0) {
 						base = round_down(base, 1 << order);
-						if (base < start || base + (1 << order) > end) {
-							start = max(start, base + (1 << order));
+						if (base < start || base + (1 << order) > end)
 							continue;
-						}
 					}
 					/* Swap was replaced by page or extended, retry */
 					index = base;
 					break;
 				}
+				nr_swaps_freed += swaps_freed;
 				continue;
 			}
 
@@ -1167,15 +1166,6 @@ whole_folios:
 						index = start;
 						break;
 					}
-				} else if (folio->mapping) {
-					/*
-					 * Splitting failed, but the part in the
-					 * range is already zeroed. The folio
-					 * was not dropped, so skip it when
-					 * restarting the scan to avoid retrying
-					 * it forever.
-					 */
-					start = max(start, folio_next_index(folio));
 				}
 			}
 			folio_unlock(folio);
@@ -1272,8 +1262,7 @@ static int shmem_setattr(struct mnt_idmap *idmap,
 			if (oldsize > holebegin)
 				unmap_mapping_range(inode->i_mapping,
 							holebegin, 0, 1);
-			/* Swapin-error markers are not counted in alloced. */
-			if (info->alloced || !mapping_empty(inode->i_mapping))
+			if (info->alloced)
 				shmem_truncate_range(inode,
 							newsize, (loff_t)-1);
 			/* unmap again to remove racily COWed private pages */
@@ -2055,10 +2044,11 @@ static void shmem_set_folio_swapin_error(struct inode *inode, pgoff_t index,
 	folio_wait_writeback(folio);
 	delete_from_swap_cache(folio);
 	/*
-	 * Let shmem_recalc_inode() reduce alloced and release the block charge
-	 * for the freed swap pages.
+	 * Don't treat swapin error folio as alloced. Otherwise inode->i_blocks
+	 * won't be 0 when inode is released and thus trigger WARN_ON(i_blocks)
+	 * in shmem_evict_inode().
 	 */
-	shmem_recalc_inode(inode, 0, -nr_pages);
+	shmem_recalc_inode(inode, -nr_pages, -nr_pages);
 	swap_free_nr(swap, nr_pages);
 }
 

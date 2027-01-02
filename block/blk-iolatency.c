@@ -760,8 +760,7 @@ static int blk_iolatency_init(struct gendisk *disk)
 	struct blk_iolatency *blkiolat;
 	int ret;
 
-	/* The caller holds rq_qos_mutex, which is taken with the queue frozen */
-	blkiolat = kzalloc(sizeof(*blkiolat), GFP_NOIO);
+	blkiolat = kzalloc(sizeof(*blkiolat), GFP_KERNEL);
 	if (!blkiolat)
 		return -ENOMEM;
 
