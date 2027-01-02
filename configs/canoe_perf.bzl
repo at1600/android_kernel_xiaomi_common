@@ -216,7 +216,7 @@ canoe_perf_config = {
     "CONFIG_QCOM_MINIDUMP_PANIC_MEMORY_INFO": "y",
     "CONFIG_QCOM_MINIDUMP_PSTORE": "y",
     "CONFIG_QCOM_PANEL_EVENT_NOTIFIER": "m",
-    "CONFIG_QCOM_PANIC_ON_PDR_NOTIF_TIMEOUT": "y",
+    "CONFIG_QCOM_PANIC_ON_PDR_NOTIF_TIMEOUT": "n",
     "CONFIG_QCOM_PCIE_PDC": "m",
     "CONFIG_QCOM_PDC": "m",
     "CONFIG_QCOM_PD_MAPPER": "m",
@@ -441,5 +441,26 @@ canoe_perf_config = {
     "CONFIG_MI_UBT": "m",
     "CONFIG_MI_UBT_TEST": "m",
     "CONFIG_MI_BOOT_MONITOR": "m",
-    "CONFIG_QCOM_PANIC_ON_NOTIF_TIMEOUT": "y",
+    "CONFIG_QCOM_PANIC_ON_NOTIF_TIMEOUT": "n",
+    # ---- stability overrides (12.26-stability-v3) ----
+    # 关掉 gki_defconfig 带进来的调试插桩：KASAN/KFENCE/UBSAN/PAGE_OWNER
+    # 在日常系统里是 2~3 倍内存与带宽开销，且 UBSAN_TRAP 会把未定义行为直接升级成 panic。
+    "CONFIG_KASAN": "n",
+    "CONFIG_KASAN_HW_TAGS": "n",
+    "CONFIG_KASAN_INLINE": "n",
+    "CONFIG_KFENCE": "n",
+    "CONFIG_UBSAN": "n",
+    "CONFIG_UBSAN_TRAP": "n",
+    "CONFIG_PAGE_OWNER": "n",
+    "CONFIG_MEM_ALLOC_PROFILING": "n",
+    "CONFIG_DEBUG_KMEMLEAK": "n",
+    # panic 仍保留现场（PANIC_ON_OOPS=y），但 5 秒后自动重启，不用长按电源
+    "CONFIG_PANIC_TIMEOUT": "5",
+    # perf 档原本没有 hung task 检测：卡死时内核什么都不打印
+    "CONFIG_DETECT_HUNG_TASK": "y",
+    "CONFIG_DETECT_HUNG_TASK_BLOCKER": "y",
+    "CONFIG_DEFAULT_HUNG_TASK_TIMEOUT": "120",
+    "CONFIG_BOOTPARAM_HUNG_TASK_PANIC": "n",
+    # zram 多压栈需要这个记账才有 block_state 数据
+    "CONFIG_ZRAM_TRACK_ENTRY_ACTIME": "y",
 }

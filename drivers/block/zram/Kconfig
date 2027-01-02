@@ -102,7 +102,9 @@ config ZRAM_DEF_COMP
 	default "zstd" if ZRAM_DEF_COMP_ZSTD
 	default "deflate" if ZRAM_DEF_COMP_DEFLATE
 	default "842" if ZRAM_DEF_COMP_842
-	default "unset-value"
+	# 兜底值必须是真实算法名，否则 defconfig 未选任何 ZRAM_DEF_COMP_* 时
+	# zram 初始化会拿到不存在的算法名而失败。这里兜底到解压最快的 lz4。
+	default "lz4"
 
 config ZRAM_WRITEBACK
        bool "Write back incompressible or idle page to backing device"

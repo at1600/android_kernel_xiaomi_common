@@ -192,3 +192,4 @@ drivers/misc/hwid
 *.rej
 .zram-backup/
 .sakura-backup/
+.fix-backup/
